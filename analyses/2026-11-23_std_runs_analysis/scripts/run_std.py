@@ -158,7 +158,7 @@ def summarize_run(name: str, violins_dir: Path) -> dict:
     }
 
 
-def cmd_analyze(work_out: Path, only: list[str] | None = None, arms: tuple[str, ...] = ("azithromycin",)) -> None:
+def cmd_analyze(work_out: Path, only: list[str] | None = None, arms: tuple[str, ...] = ("azithromycin",), camera_only: bool = False, workers: int = 6) -> None:
     WORK_OUT = work_out
     ready = []
     if LOCAL_RES.exists():
@@ -245,6 +245,12 @@ def cmd_analyze(work_out: Path, only: list[str] | None = None, arms: tuple[str, 
             "C2S_RESULTS": str(WORK_OUT / "reference"),
             "PYTHONPATH": str(LIB),
         })
+        if camera_only:
+            # cameraPR of each drug arm without the violins (c2s-puma-std grid/lib/camera_only.py)
+            shutil.copy2(LIB / "camera_only.py", td_p / "camera_only.py")
+            subprocess.run([sys.executable, "-u", str(td_p / "camera_only.py"), str(runs_json), "--workers", str(workers)],
+                           env=env, check=True)
+            return
         subprocess.run([sys.executable, "-u", str(v_tmp), str(runs_json)], env=env, check=True)
 
     new_rows = [summarize_run(name, WORK_OUT / "runs" / name / "violins") for name in runs_spec]
@@ -269,10 +275,12 @@ if __name__ == "__main__":
     ap.add_argument("--out-root", type=Path, required=True, help="Output root directory (outside git)")
     ap.add_argument("cmd", choices=("status", "fetch", "analyze"))
     ap.add_argument("--runs", nargs="+", help="analyze only these downloaded run folders (default: all)")
+    ap.add_argument("--camera-only", action="store_true", help="only rescued genes + cameraPR per arm, no violins")
+    ap.add_argument("--workers", type=int, default=6, help="parallel ablation_limma_sets.py processes (--camera-only)")
     ap.add_argument("--arms", nargs="+", default=["azithromycin"], help="OOD arms analyzed as the drug arm (default: azithromycin)")
     args = ap.parse_args()
     if args.cmd == "analyze":
-        cmd_analyze(args.out_root.resolve(), args.runs, tuple(args.arms))
+        cmd_analyze(args.out_root.resolve(), args.runs, tuple(args.arms), args.camera_only, args.workers)
     elif args.cmd == "status":
         cmd_status()
     else:
