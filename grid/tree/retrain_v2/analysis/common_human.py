@@ -66,7 +66,7 @@ COND_ORDER = ["Acute", "BPD", "BPD-PH"]
 
 _PROMPT_RE = {
     # old prompts: "Species: Homo sapiens"; prompts since 2026-11-09: "... representing a Homo sapiens cell ..."
-    "species":      re.compile(r"(Rattus norvegicus|Homo sapiens)"),
+    "species":      re.compile(r"(Rattus norvegicus|Homo sapiens|Mus musculus)"),
     "cell_type":    re.compile(r"Cell type:\s*([^\(\n]+)"),
     "perturbation": re.compile(r"Perturbation:\s*([^\n]+)"),
     "unexposed":    re.compile(r"\nUnexposed:\s*([^\n]+)"),
