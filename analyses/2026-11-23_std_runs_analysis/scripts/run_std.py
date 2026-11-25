@@ -158,7 +158,7 @@ def summarize_run(name: str, violins_dir: Path) -> dict:
     }
 
 
-def cmd_analyze(work_out: Path, only: list[str] | None = None) -> None:
+def cmd_analyze(work_out: Path, only: list[str] | None = None, arms: tuple[str, ...] = ("azithromycin",)) -> None:
     WORK_OUT = work_out
     ready = []
     if LOCAL_RES.exists():
@@ -190,12 +190,14 @@ def cmd_analyze(work_out: Path, only: list[str] | None = None) -> None:
             [sys.executable, str(LIB / "prepare_run.py"), str(d / "inference_bfloat16"), str(rat_h5ad), str(inp_dir), "--azi-arm", "azithromycin"],
             check=True,
         )
-        runs_spec[f"std_{d.name}"] = {
-            "test": str(inp_dir / "test_t10.jsonl"),
-            "azi": str(inp_dir / "inference_azi_results.jsonl"),
-            "k": 2000,
-            "registry": str(reg),
-        }
+        # each OOD arm in place of azithromycin: rescued panels and the manuscript cameraPR for that drug
+        for arm in arms:
+            runs_spec[f"std_{d.name}" if arm == "azithromycin" else f"std_{d.name}__{arm}"] = {
+                "test": str(inp_dir / "test_t10.jsonl"),
+                "azi": str(inp_dir / ("inference_azi_results.jsonl" if arm == "azithromycin" else f"inference_{arm}_results.jsonl")),
+                "k": 2000,
+                "registry": str(reg),
+            }
 
     runs_json = WORK_OUT / "runs.json"
     runs_json.write_text(json.dumps(runs_spec, indent=2))
@@ -267,9 +269,10 @@ if __name__ == "__main__":
     ap.add_argument("--out-root", type=Path, required=True, help="Output root directory (outside git)")
     ap.add_argument("cmd", choices=("status", "fetch", "analyze"))
     ap.add_argument("--runs", nargs="+", help="analyze only these downloaded run folders (default: all)")
+    ap.add_argument("--arms", nargs="+", default=["azithromycin"], help="OOD arms analyzed as the drug arm (default: azithromycin)")
     args = ap.parse_args()
     if args.cmd == "analyze":
-        cmd_analyze(args.out_root.resolve(), args.runs)
+        cmd_analyze(args.out_root.resolve(), args.runs, tuple(args.arms))
     elif args.cmd == "status":
         cmd_status()
     else:
