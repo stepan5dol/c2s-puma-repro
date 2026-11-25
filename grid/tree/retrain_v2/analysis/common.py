@@ -69,6 +69,9 @@ _STATE_RE = re.compile(r"\nCondition:\s*([^\n]+)")
 _TREAT_RE = re.compile(r"\nTreatment:\s*([^\n]+)")
 
 
+AZI_STUDY_STATES = {"room air (21% o2) from birth to postnatal day 14", "hyperoxia (85% o2) from birth to postnatal day 14"}
+
+
 def condition_of_prompt(prompt: str) -> str | None:
     """Old prompts: from the Perturbation: line. Prompts since 2026-11-09: from the Condition: and Treatment: lines
     (retrain_prompt/pipeline/common.py), room air -> RA, hyperoxia -> HO, hyperoxia + azithromycin -> AZI."""
@@ -79,6 +82,10 @@ def condition_of_prompt(prompt: str) -> str | None:
     if not state or not treat:
         return None
     state, treat = state.group(1).strip().lower(), treat.group(1).strip().lower()
+    # only the azithromycin study (retrain_prompt pipeline common.py CONDITION_STR); rat sets added later (taurine,
+    # P10) have other Condition: texts and belong to no RA/HO/AZI group
+    if state not in AZI_STUDY_STATES:
+        return None
     if state.startswith("room air") and treat == "none":
         return "RA"
     if state.startswith("hyperoxia"):

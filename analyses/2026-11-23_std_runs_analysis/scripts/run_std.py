@@ -158,7 +158,7 @@ def summarize_run(name: str, violins_dir: Path) -> dict:
     }
 
 
-def cmd_analyze(work_out: Path) -> None:
+def cmd_analyze(work_out: Path, only: list[str] | None = None) -> None:
     WORK_OUT = work_out
     ready = []
     if LOCAL_RES.exists():
@@ -167,6 +167,8 @@ def cmd_analyze(work_out: Path) -> None:
             if (inf / "test_t10.jsonl").is_file() and (inf / "inference_results.jsonl").is_file():
                 if (inf / "test_t10.jsonl").stat().st_size > 0 and (inf / "inference_results.jsonl").stat().st_size > 0:
                     ready.append(d)
+    if only:
+        ready = [d for d in ready if d.name in only]
     if not ready:
         print(f"No downloaded completed runs in {LOCAL_RES}. Run 'fetch' first.")
         return
@@ -264,9 +266,10 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--out-root", type=Path, required=True, help="Output root directory (outside git)")
     ap.add_argument("cmd", choices=("status", "fetch", "analyze"))
+    ap.add_argument("--runs", nargs="+", help="analyze only these downloaded run folders (default: all)")
     args = ap.parse_args()
     if args.cmd == "analyze":
-        cmd_analyze(args.out_root.resolve())
+        cmd_analyze(args.out_root.resolve(), args.runs)
     elif args.cmd == "status":
         cmd_status()
     else:
