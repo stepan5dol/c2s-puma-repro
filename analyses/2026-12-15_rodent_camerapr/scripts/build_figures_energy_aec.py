@@ -8,6 +8,10 @@ unchanged on a copy under <run folder>/work/draw. 5-S1 is the energy distance be
 of each state (grid/lib/a8_baselines.py construction).
 usage: python3 build_figures.py <run folder> [model jsonl ...]
   model jsonl  generated cells per state for 5-S1, replacing the test file's for the states they hold
+With --trained among the arguments the script does not do AEC but the rat cell types the model was trained on, in the same
+way: the measured cells are the held-out test cells (gt of TEST_JSONL, as in the manuscript's 5-S1), the generated ones the
+model jsonl (rat.jsonl, 300 per prompt); per cell type the picture of the measured and generated cells on one PCA basis
+and the reference energies (Figure_5-S1_overlap_<cell type>.png, Figure_5-S1_overlap_energies_<cell type>.csv).
 """
 from __future__ import annotations
 
@@ -24,10 +28,13 @@ import pandas as pd
 
 BASE = Path("/Users/stepandolzhenko/Documents/AzithroGemma")
 RUN_DIR = Path(sys.argv[1]).resolve()
-MODEL_JSONL = [Path(p) for p in sys.argv[2:]]
+TRAINED = "--trained" in sys.argv[2:]
+MODEL_JSONL = [Path(p) for p in sys.argv[2:] if p != "--trained"]
 OUT_DIR = RUN_DIR / "figures"
 DRAW = RUN_DIR / "work" / "draw"
 VIOLINS = RUN_DIR / "work/violins/runs/newgrid_lr1e-4_ep4_s42/violins"
+TEST_JSONL = BASE / ("retrain_prompt/results/puma_answers/xdisk/vkalin/dolzhenko/c2s/results/"
+                     "2026-11-16_132201_puma-a100mig-repro-ep4-fp32-lr1e-4-s42/inference_float32/test_t10.jsonl")
 ANALYSIS = BASE / "retrain_v2/analysis"
 TREE_ANALYSIS = BASE / "retrain_v2/c2s-puma-std/grid/tree/retrain_v2/analysis"
 NPZ_MODEL = TREE_ANALYSIS / "reports/rank_expr_model_k2000.npz"
@@ -143,15 +150,15 @@ def _energy_parts(D, g, gen, keys, sp):
     return rr, cross, pp, 2 * cross.mean() - rr.mean() - pp.mean()
 
 
-def build_s1_overlap(D, g, gen) -> None:
+def build_s1_overlap(D, g, gen, ct="AEC", label="Arterial endothelial cells", suffix="") -> None:
     """Measured and generated AEC cells in one space, and reference energies. PCA (SVD) of the reconstructed expression
     vectors behind the energy distance (D.recon, genes of the domain), the six groups on one basis; one panel per condition:
     scatter of PC1-PC2 and the PC1 distributions. The reference energies say how large 4 is: measured groups against each
     other, generated groups against each other, a split of the measured RA cells in two halves (even / odd cells)."""
     slope, icpt = D.CALIB["Rattus"]
     conds = ("RA", "HO", "AZI")
-    real = {c: [x["gt"] for x in g[("Rattus", "AEC", c)]] for c in conds}
-    model = {c: gen[("Rattus", "AEC", c)] for c in conds}
+    real = {c: [x["gt"] for x in g[("Rattus", ct, c)]] for c in conds}
+    model = {c: gen[("Rattus", ct, c)] for c in conds}
     vocab = {}
     for lists in list(real.values()) + list(model.values()):
         for genes in lists:
@@ -159,7 +166,7 @@ def build_s1_overlap(D, g, gen) -> None:
                 vocab.setdefault(gene, len(vocab))
 
     def energy(a, b):
-        k = ("Rattus", "AEC", "pair")
+        k = ("Rattus", ct, "pair")
         return _energy_parts(D, {k: [{"gt": s} for s in a]}, {k: b}, [k], "Rattus")[3]
 
     rows = [{"comparison": f"measured {a} vs measured {b}", "energy": energy(real[a], real[b])}
@@ -168,7 +175,7 @@ def build_s1_overlap(D, g, gen) -> None:
              for a, b in (("RA", "HO"), ("RA", "AZI"), ("HO", "AZI"))]
     rows += [{"comparison": f"generated {c} vs measured {c}", "energy": energy(real[c], model[c])} for c in conds]
     rows += [{"comparison": "measured RA, even vs odd cells", "energy": energy(real["RA"][0::2], real["RA"][1::2])}]
-    pd.DataFrame(rows).to_csv(OUT_DIR / "Figure_5-S1_overlap_energies.csv", index=False)
+    pd.DataFrame(rows).to_csv(OUT_DIR / f"Figure_5-S1_overlap_energies{suffix}.csv", index=False)
     for r in rows:
         print(f"  {r['comparison']:36s} energy={r['energy']:.3f}")
 
@@ -197,7 +204,7 @@ def build_s1_overlap(D, g, gen) -> None:
         a.scatter(*coords[("model", c)].T, s=7, alpha=0.35, color=PS.PRED_COLOR, linewidths=0, label=f"generated ({len(model[c])})")
         a.scatter(*coords[("real", c)].T, s=16, alpha=0.85, color=PS.GT_COLOR, linewidths=0, label=f"measured ({len(real[c])})")
         e = [r["energy"] for r in rows if r["comparison"] == f"generated {c} vs measured {c}"][0]
-        a.set_title(f"AEC, {c}\nenergy = {e:.2f}", fontsize=PS.FS_TITLE - 0.5, color=INK, loc="left")
+        a.set_title(f"{ct}, {c}\nenergy = {e:.2f}", fontsize=PS.FS_TITLE - 0.5, color=INK, loc="left")
         a.set_xlim(*lim[0]), a.set_ylim(*lim[1])
         a.set_xlabel(f"PC1 ({100 * var[0]:.0f}% of variance)", fontsize=PS.FS_LABEL - 0.5)
         a.set_ylabel(f"PC2 ({100 * var[1]:.0f}%)", fontsize=PS.FS_LABEL - 0.5)
@@ -207,21 +214,42 @@ def build_s1_overlap(D, g, gen) -> None:
         b.set_xlabel("PC1", fontsize=PS.FS_LABEL - 0.5)
         b.set_ylabel("Density", fontsize=PS.FS_LABEL - 0.5)
     axes[0, 0].legend(frameon=False, fontsize=PS.FS_LEGEND - 1, loc="best")
-    fig.suptitle("Arterial endothelial cells: measured and generated cells on one PCA basis", fontsize=PS.FS_SUPTITLE)
-    PS.save(fig, OUT_DIR / "Figure_5-S1_overlap_AEC.png")
-    PS.save(fig, OUT_DIR / "Figure_5-S1_overlap_AEC.pdf")
+    fig.suptitle(f"{label}: measured and generated cells on one PCA basis", fontsize=PS.FS_SUPTITLE)
+    PS.save(fig, OUT_DIR / f"Figure_5-S1_overlap_{ct}.png")
+    PS.save(fig, OUT_DIR / f"Figure_5-S1_overlap_{ct}.pdf")
     plt.close(fig)
-    print("-> Figure_5-S1_overlap_AEC")
+    print(f"-> Figure_5-S1_overlap_{ct}")
 
 
-def build_s1_energy() -> None:
+def _calibrated_decide():
     sys.path.insert(0, str(GRID_LIB))
     import decide as D
-    D.CT_MAP["arterial endothelial cell"] = "AEC"
     z = np.load(NPZ_MODEL, allow_pickle=True)
     assert int(z["k"]) == K, f"{NPZ_MODEL} is not the K = {K} fit"
     rat_model = rem.fit(BASE / "rat.ho.azi.integrated.h5ad", k=K)
     D.CALIB = {"Rattus": (rat_model.slope, rat_model.intercept), "Homo": (float(z["slope"]), float(z["intercept"]))}
+    return D
+
+
+def build_s1_trained() -> None:
+    """The rat cell types of the training data in the same way as AEC: held-out test cells against the 300 generated
+    cells per prompt, one picture and one table of reference energies per cell type."""
+    D = _calibrated_decide()
+    g = {k: v for k, v in D.energy_groups(TEST_JSONL).items() if k[0] == "Rattus"}
+    gen = {k: [c["pred"] for c in v] for k, v in g.items()}
+    for path in MODEL_JSONL:
+        for key, cells in D.energy_groups(path).items():
+            if key[0] == "Rattus":
+                gen[key] = [c["pred"] for c in cells]
+    for ct in sorted({k[1] for k in g}):
+        assert all(len(g.get(("Rattus", ct, c), [])) >= 5 and len(gen[("Rattus", ct, c)]) == 300 for c in ("RA", "HO", "AZI")), ct
+        print(f"{ct}:")
+        build_s1_overlap(D, g, gen, ct, f"Rat {ct}, held-out test cells", f"_{ct}")
+
+
+def build_s1_energy() -> None:
+    D = _calibrated_decide()
+    D.CT_MAP["arterial endothelial cell"] = "AEC"
     g = real_aec_groups()
     gen = {k: [c["pred"] for c in v] for k, v in g.items()}
     for path in MODEL_JSONL:
@@ -277,7 +305,7 @@ def build_s1_energy() -> None:
 def main() -> None:
     assert OUT_DIR.is_dir() and not any(OUT_DIR.iterdir()), f"{OUT_DIR} must exist and be empty"
     assert not DRAW.exists(), f"{DRAW} exists"
-    build_s1_energy()
+    build_s1_trained() if TRAINED else build_s1_energy()
 
 
 if __name__ == "__main__":
