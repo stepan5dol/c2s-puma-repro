@@ -61,3 +61,14 @@ Results go to `inference/` in the run dir.
 
 `EPOCHS=<n>` replaces `num_epochs` in the downloaded config. The run dir keeps both the original
 config and `<config>_ep<n>.yaml`, `record.md` shows the value used, and the slug gets `-ep<n>`.
+
+## Analyses
+
+Each analysis has its own folder `analyses/<date>_<name>/` with a `README.md` (what it computes, how to run it) and `scripts/`.
+Results are outside git, in `retrain_v2/results/<label>_<name>/`; the records of runs are in the author's journal 2,
+`EHR foundation model/lab/2_сбор/`, and the session notes in `EHR foundation model/авто-заметки/`.
+
+- `analyses/2026-11-20_human_h5ad_lr1e-4_ep4/`: real and model cells of the human states in h5ad, the standard analysis of newgrid lr1e-4 ep4 s42.
+- `analyses/2026-11-23_manuscript_figures_model300/`: Figure 5 and Figures 5-S1 to 5-S8 of the manuscript.
+- `analyses/2026-11-23_std_runs_analysis/`: runs of the c2s_std builds, cameraPR per drug, 300-cell inference (note of 23.11).
+- `analyses/2026-12-15_rodent_camerapr/`: cameraPR of the manuscript route for rat and mouse studies, AEC rescued genes and energy distance (`README.md` there).

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Instrument readings of the rodent cameraPR work (2026-12-15) -> lab/2_сбор/<метка>_rodent_camerapr.md.
-Numbers are read from the output files; nothing is concluded. Does not touch lab/1_ход.md, 3_черновики, 4_эффекты.md,
-ГДЕ-Я.md. The section "Наблюдения автора" is left empty for the author.
+Numbers are read from the output files; nothing is concluded. Writes only the new record file; does not touch 1_ход.md,
+3_черновики, 4_эффекты.md, ГДЕ-Я.md. The section "Наблюдения автора" is left empty for the author.
 usage: write_lab_record.py RUN_DIR     RUN_DIR = retrain_v2/results/<метка>_rodent_camerapr (the label of the note is the folder's)"""
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ ANA = REPO / "analyses/2026-12-15_rodent_camerapr"
 AEC = RV2 / "results/2026-12-15_aec_ready"
 RUN = Path(sys.argv[1]).resolve()
 LABEL = RUN.name.removesuffix("_rodent_camerapr")
-LAB2 = REPO / "lab/2_сбор"
+LAB2 = Path("/Users/stepandolzhenko/Library/Mobile Documents/iCloud~md~obsidian/Documents/EHR foundation model/lab/2_сбор")  # the author's journal 2 (where retrain_prompt_std/tests/check_references.py writes), not the near-empty copy in the repo
 STUDIES = ["aec", "mouse_amiloride_P0", "mouse_HMGB1", "mouse_antibiotics", "rat_taurine", "rat_azithromycin"]
 REP300 = RV2 / ("results/2026-12-09_rep300_model_compare/inputs/2026-11-19_1543_rodent_drugs_full/"
                 "inference_bfloat16_rep/all_rep300_results.jsonl")
