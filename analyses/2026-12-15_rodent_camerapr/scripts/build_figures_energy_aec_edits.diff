@@ -1,6 +1,6 @@
 --- c2s-puma-repro/analyses/2026-11-23_manuscript_figures_model300/scripts/build_figures.py	2026-11-24 12:52:34
-+++ c2s-puma-repro/analyses/2026-12-15_rodent_camerapr/scripts/build_figures_energy_aec.py	2026-12-15 12:40:32
-@@ -8,9 +8,19 @@
++++ c2s-puma-repro/analyses/2026-12-15_rodent_camerapr/scripts/build_figures_energy_aec.py	2026-12-15 13:34:00
+@@ -8,9 +8,22 @@
  of each state (grid/lib/a8_baselines.py construction).
  usage: python3 build_figures.py <run folder> [model jsonl ...]
    model jsonl  generated cells per state for 5-S1, replacing the test file's for the states they hold
@@ -13,6 +13,9 @@
 +With --generated-groups (no jsonl) the script computes the energy between groups of the model's own generated cells, 300 cells
 +per prompt of rodent_drugs_full, rat and mouse, gCap / aCap / VEC / pericyte: hyperoxia without treatment (with the measured
 +cells of the same groups beside them) and control without treatment (model only) (Figure_generated_groups_energy_<set>.csv / .png).
++With --aec-references (and the three AEC jsonl) the script computes the references for the energy of AEC: measured AEC against
++the measured cells of each other rat type, generated AEC against the measured cells of each type, generated AEC against the
++model's generated gCap / aCap / VEC / pericyte, same condition (Figure_5-S1_aec_references.csv / .png).
  """
  from __future__ import annotations
  
@@ -20,7 +23,7 @@
  import shutil
  import subprocess
  import sys
-@@ -24,7 +34,10 @@
+@@ -24,7 +37,11 @@
  
  BASE = Path("/Users/stepandolzhenko/Documents/AzithroGemma")
  RUN_DIR = Path(sys.argv[1]).resolve()
@@ -28,11 +31,12 @@
 +TRAINED = "--trained" in sys.argv[2:]
 +VS_TYPES = "--vs-types" in sys.argv[2:]
 +GEN_GROUPS = "--generated-groups" in sys.argv[2:]
-+MODEL_JSONL = [Path(p) for p in sys.argv[2:] if p not in ("--trained", "--vs-types", "--generated-groups")]
++AEC_REFS = "--aec-references" in sys.argv[2:]
++MODEL_JSONL = [Path(p) for p in sys.argv[2:] if p not in ("--trained", "--vs-types", "--generated-groups", "--aec-references")]
  OUT_DIR = RUN_DIR / "figures"
  DRAW = RUN_DIR / "work" / "draw"
  VIOLINS = RUN_DIR / "work/violins/runs/newgrid_lr1e-4_ep4_s42/violins"
-@@ -44,7 +57,7 @@
+@@ -44,7 +61,7 @@
  
  K = 2000
  CH.K = K
@@ -41,7 +45,7 @@
  DRAW_SCRIPTS = ["build_panelC_dotplot.py", "venn_rat_human_model_run4.py", "build_main_figure.py",
                  "deck_figures.py", "ortho.py"]
  ORTHO_DATA = ["ortholog_pairs.tsv", "ortholog_pairs.provenance.json", "hgnc_complete_set.tsv", "genes_rat_rgd.tsv"]
-@@ -108,6 +121,23 @@
+@@ -108,6 +125,23 @@
          print(f"-> {dst}")
  
  
@@ -65,7 +69,7 @@
  def _energy_parts(D, g, gen, keys, sp):
      """Distances R-R', P-R and P-P' between measured cells R and generated cells P, and the energy distance
      2*mean(P-R) - mean(R-R') - mean(P-P'), pooled over the groups in keys (grid/lib/a8_baselines.py construction)."""
-@@ -128,24 +158,267 @@
+@@ -128,24 +162,348 @@
      return rr, cross, pp, 2 * cross.mean() - rr.mean() - pp.mean()
  
  
@@ -244,6 +248,87 @@
 +    print("-> Figure_5-S1_energy_aec_vs_types")
 +
 +
++def build_s1_aec_references() -> None:
++    """References for reading the energy of AEC (generated AEC against measured AEC, 4.2-4.4), same condition each:
++    measured AEC against the measured cells of every other rat type of the h5ad; generated AEC against the same measured
++    cells (as build_s1_vs_types); generated AEC against the model's generated gCap / aCap / VEC / pericyte (300 cells per
++    prompt of rodent_drugs_full, gene symbols upper-cased on both sides); measured AEC, even against odd cells."""
++    sys.path.insert(0, str(Path(__file__).resolve().parent))
++    import rodent_camerapr as RC
++    D = _calibrated_decide()
++    D.CT_MAP["arterial endothelial cell"] = "AEC"
++    g = real_groups_all_types()
++    gen = {}
++    for path in MODEL_JSONL:
++        for key, cells in D.energy_groups(path).items():
++            gen[key] = [c["pred"] for c in cells]
++    rep = {}
++    for line in open(RC.RegistrySource.REP300):
++        r = json.loads(line)
++        if r["source"] == "rat" and r["direction"] == "fwd":
++            rep.setdefault((r["condition"], RC.CT_OF[r["cell_type"]]), []).append([x.upper() for x in r["pred"].strip().split()])
++    types = sorted({k[1] for k in g} - {"AEC"})
++    rows = []
++    for c in ("RA", "HO", "AZI"):
++        k = ("Rattus", "pair", c)
++
++        def en(A, B):
++            return _energy_parts(D, {k: [{"gt": x} for x in A]}, {k: B}, [k], "Rattus")[3]
++
++        P, real_aec = gen[("Rattus", "AEC", c)], [x["gt"] for x in g[("Rattus", "AEC", c)]]
++        rows.append({"condition": c, "comparison": "generated AEC vs real", "other": "AEC", "n_other": len(real_aec), "energy": en(real_aec, P)})
++        rows.append({"condition": c, "comparison": "real AEC, even vs odd cells", "other": "AEC", "n_other": len(real_aec) // 2, "energy": en(real_aec[0::2], real_aec[1::2])})
++        for label in types:
++            X = [x["gt"] for x in g[("Rattus", label, c)]]
++            rows.append({"condition": c, "comparison": "real AEC vs real", "other": label, "n_other": len(X), "energy": en(X, real_aec)})
++            rows.append({"condition": c, "comparison": "generated AEC vs real", "other": label, "n_other": len(X), "energy": en(X, P)})
++        Pu = [[x.upper() for x in s] for s in P]
++        for ct in CT_ORDER:
++            rows.append({"condition": c, "comparison": "generated AEC vs generated", "other": ct, "n_other": len(rep[(c, ct)]), "energy": en(rep[(c, ct)], Pu)})
++        for r in rows[-(2 + 2 * len(types) + len(CT_ORDER)):]:
++            print(f"  {c:3s} {r['comparison']:30s} {r['other']:9s} n={r['n_other']:5d} energy={r['energy']:.3f}")
++    df = pd.DataFrame(rows)
++    df.to_csv(OUT_DIR / "Figure_5-S1_aec_references.csv", index=False)
++
++    PS.apply()
++    RR, GR, GG = "real AEC vs real", "generated AEC vs real", "generated AEC vs generated"
++    order = (df[df.comparison == RR].groupby("other").energy.mean().sort_values().index.tolist())
++    fig, axes = plt.subplots(1, 3, figsize=(PS.FIG_W, 7.2), layout="constrained", sharex=True, sharey=True, squeeze=False)
++    ys = {("gen", ct): i for i, ct in enumerate(CT_ORDER)}
++    ys.update({("real", t): len(CT_ORDER) + 1 + i for i, t in enumerate(order)})
++    for ax, c in zip(axes.ravel(), ("RA", "HO", "AZI")):
++        deck_style(ax)
++        d = df[df.condition == c]
++        e_main = float(d[(d.comparison == GR) & (d.other == "AEC")].energy.iloc[0])
++        ax.axvline(e_main, color="#7a4fc4", lw=1.2, ls="--", zorder=1)
++        ax.text(e_main, -0.9, f"generated AEC vs real AEC = {e_main:.2f}", color="#7a4fc4", fontsize=PS.FS_TICK - 2.5, ha="left", va="bottom")
++        for ct in CT_ORDER:
++            e = float(d[(d.comparison == GG) & (d.other == ct)].energy.iloc[0])
++            ax.plot(e, ys[("gen", ct)], "o", color="#2a9d6f", ms=5, zorder=3)
++            ax.annotate(f"{e:.2f}", (e, ys[("gen", ct)]), xytext=(5, 0), textcoords="offset points", va="center", fontsize=PS.FS_TICK - 2.5, color=MUTED)
++        for t in order:
++            a = float(d[(d.comparison == RR) & (d.other == t)].energy.iloc[0])
++            b = float(d[(d.comparison == GR) & (d.other == t)].energy.iloc[0])
++            y = ys[("real", t)]
++            ax.plot([a, b], [y, y], color=GRID, lw=1.0, zorder=1)
++            ax.plot(a, y, "o", color=PS.GT_COLOR, ms=5, zorder=3)
++            ax.plot(b, y, "o", color=PS.PRED_COLOR, ms=5, zorder=3)
++        ax.set_yticks(list(ys.values()), [f"generated {ct}" for ct in CT_ORDER] + [f"real {t}" for t in order], fontsize=PS.FS_TICK - 2)
++        ax.set_title({"RA": "room air", "HO": "hyperoxia", "AZI": "hyperoxia + azithromycin"}[c], fontsize=PS.FS_TITLE - 0.5, color=INK, loc="left")
++        ax.invert_yaxis()
++        ax.grid(True, axis="x", color=GRID, lw=0.6)
++        ax.set_xlabel("Energy distance", fontsize=PS.FS_LABEL - 0.5)
++        ax.tick_params(labelsize=PS.FS_TICK - 1.5, colors=MUTED)
++    h = [plt.Line2D([], [], marker="o", ls="", color=col) for col in ("#2a9d6f", PS.GT_COLOR, PS.PRED_COLOR)]
++    fig.legend(h, ["generated AEC vs generated cells of the type", "measured AEC vs measured cells of the type",
++                   "generated AEC vs measured cells of the type"], loc="outside lower center", ncol=3, frameon=False, fontsize=PS.FS_LEGEND - 1)
++    fig.suptitle("How far is generated AEC from measured AEC (dashed line) compared with other cell types", fontsize=PS.FS_SUPTITLE)
++    PS.save(fig, OUT_DIR / "Figure_5-S1_aec_references.png")
++    PS.save(fig, OUT_DIR / "Figure_5-S1_aec_references.pdf")
++    plt.close(fig)
++    print("-> Figure_5-S1_aec_references")
++
++
 +# (label, source, condition) of the prompts in all_rep300_results.jsonl, treatment "none" in all of them; then the study of
 +# rodent_camerapr.py and its condition that hold the measured cells of the same group (None: model only)
 +GEN_SETS = {
@@ -341,7 +426,7 @@
      rows, panels = [], []
      for sp, cond, label in states:
          keys = [(sp, ct, cond) for ct in CTS if len(g.get((sp, ct, cond), [])) >= 5]
-@@ -155,13 +428,13 @@
+@@ -155,13 +513,13 @@
              rows.append({"species": sp, "condition": cond, "state": label, "cell_type": ct_label, "n_cells": n,
                           "n_generated": n_gen, "energy": e, "mean_measured_measured": rr.mean(),
                           "mean_generated_measured": cross.mean(), "mean_generated_generated": pp.mean()})
@@ -357,7 +442,7 @@
      for ax, (label, n, n_gen, rr, cross, pp, e) in zip(axes.ravel(), panels):
          deck_style(ax)
          for arr, color, lab in ((rr, PS.GT_COLOR, "measured – measured"),
-@@ -183,19 +456,19 @@
+@@ -183,19 +541,19 @@
          ax.set_ylabel("Cumulative fraction of pairs", fontsize=PS.FS_LABEL - 0.5)
      h, lab = axes[0, 0].get_legend_handles_labels()
      fig.legend(h, lab, loc="outside lower center", ncol=3, frameon=False, fontsize=PS.FS_LEGEND)
@@ -377,7 +462,7 @@
 -    draw_manuscript_figures()
 -    build_s1_energy()
 +    (build_s1_trained() if TRAINED else build_s1_vs_types() if VS_TYPES else
-+     build_s1_generated_groups() if GEN_GROUPS else build_s1_energy())
++     build_s1_generated_groups() if GEN_GROUPS else build_s1_aec_references() if AEC_REFS else build_s1_energy())
  
  
  if __name__ == "__main__":

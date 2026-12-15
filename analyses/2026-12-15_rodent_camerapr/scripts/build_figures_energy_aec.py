@@ -17,6 +17,9 @@ cells of every other rat cell type of the h5ad, in the same condition (Figure_5-
 With --generated-groups (no jsonl) the script computes the energy between groups of the model's own generated cells, 300 cells
 per prompt of rodent_drugs_full, rat and mouse, gCap / aCap / VEC / pericyte: hyperoxia without treatment (with the measured
 cells of the same groups beside them) and control without treatment (model only) (Figure_generated_groups_energy_<set>.csv / .png).
+With --aec-references (and the three AEC jsonl) the script computes the references for the energy of AEC: measured AEC against
+the measured cells of each other rat type, generated AEC against the measured cells of each type, generated AEC against the
+model's generated gCap / aCap / VEC / pericyte, same condition (Figure_5-S1_aec_references.csv / .png).
 """
 from __future__ import annotations
 
@@ -37,7 +40,8 @@ RUN_DIR = Path(sys.argv[1]).resolve()
 TRAINED = "--trained" in sys.argv[2:]
 VS_TYPES = "--vs-types" in sys.argv[2:]
 GEN_GROUPS = "--generated-groups" in sys.argv[2:]
-MODEL_JSONL = [Path(p) for p in sys.argv[2:] if p not in ("--trained", "--vs-types", "--generated-groups")]
+AEC_REFS = "--aec-references" in sys.argv[2:]
+MODEL_JSONL = [Path(p) for p in sys.argv[2:] if p not in ("--trained", "--vs-types", "--generated-groups", "--aec-references")]
 OUT_DIR = RUN_DIR / "figures"
 DRAW = RUN_DIR / "work" / "draw"
 VIOLINS = RUN_DIR / "work/violins/runs/newgrid_lr1e-4_ep4_s42/violins"
@@ -325,6 +329,87 @@ def build_s1_vs_types() -> None:
     print("-> Figure_5-S1_energy_aec_vs_types")
 
 
+def build_s1_aec_references() -> None:
+    """References for reading the energy of AEC (generated AEC against measured AEC, 4.2-4.4), same condition each:
+    measured AEC against the measured cells of every other rat type of the h5ad; generated AEC against the same measured
+    cells (as build_s1_vs_types); generated AEC against the model's generated gCap / aCap / VEC / pericyte (300 cells per
+    prompt of rodent_drugs_full, gene symbols upper-cased on both sides); measured AEC, even against odd cells."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import rodent_camerapr as RC
+    D = _calibrated_decide()
+    D.CT_MAP["arterial endothelial cell"] = "AEC"
+    g = real_groups_all_types()
+    gen = {}
+    for path in MODEL_JSONL:
+        for key, cells in D.energy_groups(path).items():
+            gen[key] = [c["pred"] for c in cells]
+    rep = {}
+    for line in open(RC.RegistrySource.REP300):
+        r = json.loads(line)
+        if r["source"] == "rat" and r["direction"] == "fwd":
+            rep.setdefault((r["condition"], RC.CT_OF[r["cell_type"]]), []).append([x.upper() for x in r["pred"].strip().split()])
+    types = sorted({k[1] for k in g} - {"AEC"})
+    rows = []
+    for c in ("RA", "HO", "AZI"):
+        k = ("Rattus", "pair", c)
+
+        def en(A, B):
+            return _energy_parts(D, {k: [{"gt": x} for x in A]}, {k: B}, [k], "Rattus")[3]
+
+        P, real_aec = gen[("Rattus", "AEC", c)], [x["gt"] for x in g[("Rattus", "AEC", c)]]
+        rows.append({"condition": c, "comparison": "generated AEC vs real", "other": "AEC", "n_other": len(real_aec), "energy": en(real_aec, P)})
+        rows.append({"condition": c, "comparison": "real AEC, even vs odd cells", "other": "AEC", "n_other": len(real_aec) // 2, "energy": en(real_aec[0::2], real_aec[1::2])})
+        for label in types:
+            X = [x["gt"] for x in g[("Rattus", label, c)]]
+            rows.append({"condition": c, "comparison": "real AEC vs real", "other": label, "n_other": len(X), "energy": en(X, real_aec)})
+            rows.append({"condition": c, "comparison": "generated AEC vs real", "other": label, "n_other": len(X), "energy": en(X, P)})
+        Pu = [[x.upper() for x in s] for s in P]
+        for ct in CT_ORDER:
+            rows.append({"condition": c, "comparison": "generated AEC vs generated", "other": ct, "n_other": len(rep[(c, ct)]), "energy": en(rep[(c, ct)], Pu)})
+        for r in rows[-(2 + 2 * len(types) + len(CT_ORDER)):]:
+            print(f"  {c:3s} {r['comparison']:30s} {r['other']:9s} n={r['n_other']:5d} energy={r['energy']:.3f}")
+    df = pd.DataFrame(rows)
+    df.to_csv(OUT_DIR / "Figure_5-S1_aec_references.csv", index=False)
+
+    PS.apply()
+    RR, GR, GG = "real AEC vs real", "generated AEC vs real", "generated AEC vs generated"
+    order = (df[df.comparison == RR].groupby("other").energy.mean().sort_values().index.tolist())
+    fig, axes = plt.subplots(1, 3, figsize=(PS.FIG_W, 7.2), layout="constrained", sharex=True, sharey=True, squeeze=False)
+    ys = {("gen", ct): i for i, ct in enumerate(CT_ORDER)}
+    ys.update({("real", t): len(CT_ORDER) + 1 + i for i, t in enumerate(order)})
+    for ax, c in zip(axes.ravel(), ("RA", "HO", "AZI")):
+        deck_style(ax)
+        d = df[df.condition == c]
+        e_main = float(d[(d.comparison == GR) & (d.other == "AEC")].energy.iloc[0])
+        ax.axvline(e_main, color="#7a4fc4", lw=1.2, ls="--", zorder=1)
+        ax.text(e_main, -0.9, f"generated AEC vs real AEC = {e_main:.2f}", color="#7a4fc4", fontsize=PS.FS_TICK - 2.5, ha="left", va="bottom")
+        for ct in CT_ORDER:
+            e = float(d[(d.comparison == GG) & (d.other == ct)].energy.iloc[0])
+            ax.plot(e, ys[("gen", ct)], "o", color="#2a9d6f", ms=5, zorder=3)
+            ax.annotate(f"{e:.2f}", (e, ys[("gen", ct)]), xytext=(5, 0), textcoords="offset points", va="center", fontsize=PS.FS_TICK - 2.5, color=MUTED)
+        for t in order:
+            a = float(d[(d.comparison == RR) & (d.other == t)].energy.iloc[0])
+            b = float(d[(d.comparison == GR) & (d.other == t)].energy.iloc[0])
+            y = ys[("real", t)]
+            ax.plot([a, b], [y, y], color=GRID, lw=1.0, zorder=1)
+            ax.plot(a, y, "o", color=PS.GT_COLOR, ms=5, zorder=3)
+            ax.plot(b, y, "o", color=PS.PRED_COLOR, ms=5, zorder=3)
+        ax.set_yticks(list(ys.values()), [f"generated {ct}" for ct in CT_ORDER] + [f"real {t}" for t in order], fontsize=PS.FS_TICK - 2)
+        ax.set_title({"RA": "room air", "HO": "hyperoxia", "AZI": "hyperoxia + azithromycin"}[c], fontsize=PS.FS_TITLE - 0.5, color=INK, loc="left")
+        ax.invert_yaxis()
+        ax.grid(True, axis="x", color=GRID, lw=0.6)
+        ax.set_xlabel("Energy distance", fontsize=PS.FS_LABEL - 0.5)
+        ax.tick_params(labelsize=PS.FS_TICK - 1.5, colors=MUTED)
+    h = [plt.Line2D([], [], marker="o", ls="", color=col) for col in ("#2a9d6f", PS.GT_COLOR, PS.PRED_COLOR)]
+    fig.legend(h, ["generated AEC vs generated cells of the type", "measured AEC vs measured cells of the type",
+                   "generated AEC vs measured cells of the type"], loc="outside lower center", ncol=3, frameon=False, fontsize=PS.FS_LEGEND - 1)
+    fig.suptitle("How far is generated AEC from measured AEC (dashed line) compared with other cell types", fontsize=PS.FS_SUPTITLE)
+    PS.save(fig, OUT_DIR / "Figure_5-S1_aec_references.png")
+    PS.save(fig, OUT_DIR / "Figure_5-S1_aec_references.pdf")
+    plt.close(fig)
+    print("-> Figure_5-S1_aec_references")
+
+
 # (label, source, condition) of the prompts in all_rep300_results.jsonl, treatment "none" in all of them; then the study of
 # rodent_camerapr.py and its condition that hold the measured cells of the same group (None: model only)
 GEN_SETS = {
@@ -468,7 +553,7 @@ def main() -> None:
     assert OUT_DIR.is_dir() and not any(OUT_DIR.iterdir()), f"{OUT_DIR} must exist and be empty"
     assert not DRAW.exists(), f"{DRAW} exists"
     (build_s1_trained() if TRAINED else build_s1_vs_types() if VS_TYPES else
-     build_s1_generated_groups() if GEN_GROUPS else build_s1_energy())
+     build_s1_generated_groups() if GEN_GROUPS else build_s1_aec_references() if AEC_REFS else build_s1_energy())
 
 
 if __name__ == "__main__":
