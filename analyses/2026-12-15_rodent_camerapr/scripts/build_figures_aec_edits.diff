@@ -1,0 +1,144 @@
+--- ../../2026-11-23_manuscript_figures_model300/scripts/build_figures.py	2026-11-24 12:52:34
++++ build_figures_aec.py	2026-12-15 15:30:03
+@@ -1,16 +1,18 @@
+ #!/usr/bin/env python3
+-"""Figure 5 and Figures 5-S1 to 5-S8 of the manuscript for newgrid_lr1e-4_ep4_s42.
++"""Figure 5-S1 (energy distance) for rat arterial endothelial cells (AEC), a type the model was not trained on.
+ 
+-Violins (5A, 5B, 5-S2 to 5-S6) and the cameraPR tables come from scripts/run_violins.sh. Panel 5C, the screens of
+-5-S8 and the Venn diagram of 5-S7 are drawn by the manuscript's own scripts in retrain_v2/analysis/
+-real_counts_suite_ortho (build_panelC_dotplot.py, venn_rat_human_model_run4.py, build_main_figure.py), run
+-unchanged on a copy under <run folder>/work/draw. 5-S1 is the energy distance between generated and measured cells
+-of each state (grid/lib/a8_baselines.py construction).
+-usage: python3 build_figures.py <run folder> [model jsonl ...]
+-  model jsonl  generated cells per state for 5-S1, replacing the test file's for the states they hold
++Full copy of analyses/2026-11-23_manuscript_figures_model300/scripts/build_figures.py with pointed edits (diff in
++build_figures_aec_edits.diff): the energy code (_energy_parts, the construction of grid/lib/a8_baselines.py and
++decide.energy_groups) is unchanged. Changed: the measured cells (the forward records of the pipeline build
++retrain_prompt_std/builds/rat_aec_eval_upper, all 311 AEC cells, written to <run folder>/work/real_aec_fwd.jsonl by
++write_real_cells), CTS, the three rat states, the panel layout and file names, main().
++usage: python3 build_figures_aec.py <run folder> <generated jsonl ...>
++  run folder     exists, with an empty figures/ inside
++  generated jsonl  the 300 generated cells per state (fwd records, same gene-name case as the build: upper)
+ """
+ from __future__ import annotations
+ 
++import json
+ import shutil
+ import subprocess
+ import sys
+@@ -28,8 +30,8 @@
+ OUT_DIR = RUN_DIR / "figures"
+ DRAW = RUN_DIR / "work" / "draw"
+ VIOLINS = RUN_DIR / "work/violins/runs/newgrid_lr1e-4_ep4_s42/violins"
+-TEST_JSONL = BASE / ("retrain_prompt/results/puma_answers/xdisk/vkalin/dolzhenko/c2s/results/"
+-                     "2026-11-16_132201_puma-a100mig-repro-ep4-fp32-lr1e-4-s42/inference_float32/test_t10.jsonl")
++AEC_BUILD = BASE / "retrain_v2/retrain_prompt_std/builds/rat_aec_eval_upper"
++TEST_JSONL = RUN_DIR / "work/real_aec_fwd.jsonl"
+ ANALYSIS = BASE / "retrain_v2/analysis"
+ TREE_ANALYSIS = BASE / "retrain_v2/c2s-puma-std/grid/tree/retrain_v2/analysis"
+ NPZ_MODEL = TREE_ANALYSIS / "reports/rank_expr_model_k2000.npz"
+@@ -44,7 +46,7 @@
+ 
+ K = 2000
+ CH.K = K
+-CTS = ["gCap", "aCap", "Pericyte", "VEC"]
++CTS = ["AEC"]
+ DRAW_SCRIPTS = ["build_panelC_dotplot.py", "venn_rat_human_model_run4.py", "build_main_figure.py",
+                 "deck_figures.py", "ortho.py"]
+ ORTHO_DATA = ["ortholog_pairs.tsv", "ortholog_pairs.provenance.json", "hgnc_complete_set.tsv", "genes_rat_rgd.tsv"]
+@@ -128,9 +130,29 @@
+     return rr, cross, pp, 2 * cross.mean() - rr.mean() - pp.mean()
+ 
+ 
++def write_real_cells() -> None:
++    """The measured cells: every forward record (train, valid, test) of the pipeline build, chosen through the build's
++    example registry as the ready 2026-12-09 script does for the trained types; gt = the build's cell sentence."""
++    reg = pd.read_csv(AEC_BUILD / "sft_example_registry.csv")
++    reg = reg[reg.direction == "fwd"]
++    n = 0
++    with open(TEST_JSONL, "w") as o:
++        for split in ("train", "valid", "test"):
++            lines = (AEC_BUILD / "sft_dataset_bidir" / f"{split}.jsonl").read_text().splitlines()
++            for r in reg[reg.split == split].itertuples():
++                rec = json.loads(lines[r.line_idx])
++                assert rec["prompt"].startswith("Create a ranked list of genes"), (split, r.line_idx)
++                o.write(json.dumps({"idx": n, "direction": "fwd", "prompt": rec["prompt"],
++                                    "gt": rec["completion"], "pred": ""}) + "\n")
++                n += 1
++    assert n == len(pd.read_csv(AEC_BUILD / "cell_split_registry.csv")), n
++    print(f"measured AEC cells: {n} -> {TEST_JSONL}")
++
++
+ def build_s1_energy() -> None:
+     sys.path.insert(0, str(GRID_LIB))
+     import decide as D
++    D.CT_MAP["arterial endothelial cell"] = "AEC"   # the build's prompt line; not in the manuscript's map
+     z = np.load(NPZ_MODEL, allow_pickle=True)
+     assert int(z["k"]) == K, f"{NPZ_MODEL} is not the K = {K} fit"
+     rat_model = rem.fit(BASE / "rat.ho.azi.integrated.h5ad", k=K)
+@@ -141,11 +163,7 @@
+         for key, cells in D.energy_groups(path).items():
+             gen[key] = [c["pred"] for c in cells]
+     states = [("Rattus", "RA", "Rat, room air"), ("Rattus", "HO", "Rat, hyperoxia"),
+-              ("Rattus", "AZI", "Rat, hyperoxia + azithromycin"),
+-              ("Homo", "He22", "Human, fetal lung GW24"), ("Homo", "Term0d", "Human, term-born day 7"),
+-              ("Homo", "Term20d", "Human, term-born day 20"),
+-              ("Homo", "Acute", "Human, acute preterm injury wk 26"),
+-              ("Homo", "BPD", "Human, BPD 7 months"), ("Homo", "BPD-PH", "Human, BPD-PH 7 months")]
++              ("Rattus", "AZI", "Rat, hyperoxia + azithromycin")]
+     rows, panels = [], []
+     for sp, cond, label in states:
+         keys = [(sp, ct, cond) for ct in CTS if len(g.get((sp, ct, cond), [])) >= 5]
+@@ -155,13 +173,13 @@
+             rows.append({"species": sp, "condition": cond, "state": label, "cell_type": ct_label, "n_cells": n,
+                          "n_generated": n_gen, "energy": e, "mean_measured_measured": rr.mean(),
+                          "mean_generated_measured": cross.mean(), "mean_generated_generated": pp.mean()})
+-            if ct_label == "gCap":
++            if ct_label == "AEC":
+                 panels.append((label, n, n_gen, rr, cross, pp, e))
+             print(f"  {sp} {label:34s} {ct_label:8s} n={n:4d} generated={n_gen:4d} energy={e:.3f}")
+-    pd.DataFrame(rows).to_csv(OUT_DIR / "Figure_5-S1_energy.csv", index=False)
++    pd.DataFrame(rows).to_csv(OUT_DIR / "Figure_5-S1_energy_AEC.csv", index=False)
+ 
+     PS.apply()
+-    fig, axes = plt.subplots(3, 3, figsize=(PS.FIG_W, 7.4), layout="constrained", sharey=True)
++    fig, axes = plt.subplots(1, 3, figsize=(PS.FIG_W, 3.4), layout="constrained", sharey=True)
+     for ax, (label, n, n_gen, rr, cross, pp, e) in zip(axes.ravel(), panels):
+         deck_style(ax)
+         for arr, color, lab in ((rr, PS.GT_COLOR, "measured – measured"),
+@@ -177,24 +195,23 @@
+         ax.set_xlim(lo - 0.03 * (hi - lo), hi + 0.03 * (hi - lo))
+         ax.grid(True, color=GRID, lw=0.6)
+         ax.tick_params(labelsize=PS.FS_TICK - 1.5, colors=MUTED)
+-    for ax in axes[-1]:
++    for ax in axes:
+         ax.set_xlabel("Pairwise distance", fontsize=PS.FS_LABEL - 0.5)
+-    for ax in axes[:, 0]:
+-        ax.set_ylabel("Cumulative fraction of pairs", fontsize=PS.FS_LABEL - 0.5)
+-    h, lab = axes[0, 0].get_legend_handles_labels()
++    axes[0].set_ylabel("Cumulative fraction of pairs", fontsize=PS.FS_LABEL - 0.5)
++    h, lab = axes[0].get_legend_handles_labels()
+     fig.legend(h, lab, loc="outside lower center", ncol=3, frameon=False, fontsize=PS.FS_LEGEND)
+-    fig.suptitle("General capillary endothelial cells: distances behind the energy distance", fontsize=PS.FS_SUPTITLE)
+-    PS.save(fig, OUT_DIR / "Figure_5-S1_energy.png")
+-    PS.save(fig, OUT_DIR / "Figure_5-S1_energy.pdf")
++    fig.suptitle("Arterial endothelial cells (not in training): distances behind the energy distance",
++                 fontsize=PS.FS_SUPTITLE)
++    PS.save(fig, OUT_DIR / "Figure_5-S1_energy_AEC.png")
++    PS.save(fig, OUT_DIR / "Figure_5-S1_energy_AEC.pdf")
+     plt.close(fig)
+-    print("-> Figure_5-S1_energy")
++    print("-> Figure_5-S1_energy_AEC")
+ 
+ 
+ def main() -> None:
+     assert OUT_DIR.is_dir() and not any(OUT_DIR.iterdir()), f"{OUT_DIR} must exist and be empty"
+-    assert not DRAW.exists(), f"{DRAW} exists"
+-    copy_violins()
+-    draw_manuscript_figures()
++    (RUN_DIR / "work").mkdir(exist_ok=True)
++    write_real_cells()
+     build_s1_energy()
+ 
+ 

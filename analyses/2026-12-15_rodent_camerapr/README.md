@@ -4,7 +4,7 @@
 
 ## Где что лежит
 
-- `scripts/`: весь код, которым считались числа: `rodent_camerapr.py` (cameraPR), `build_gene_sets.py` (библиотеки), `overlap_real_vs_model.py`, `spearman_controls_vs_halves.py`, `write_lab_record.py` (автозаметка).
+- `scripts/`: весь код, которым считались числа: `rodent_camerapr.py` (cameraPR), `build_gene_sets.py` (библиотеки), `overlap_real_vs_model.py`, `spearman_controls_vs_halves.py`, `build_figures_aec.py` (энергия AEC, рис. 5-S1), `write_lab_record.py` (автозаметка).
 - `aec/`: только то, что готовит данные AEC: таблица спасённых генов (копии готовых скриптов с диффами) и процессы авторов рис. 6-S5.
 - Результаты в git не лежат: `retrain_v2/results/<метка>_rodent_camerapr/` (ссылка `results/последний`); путь и хеши файлов каждого прогона в записи `lab/2_сбор/<метка>_rodent_camerapr.md`.
 
@@ -84,6 +84,16 @@ python3 scripts/rodent_camerapr.py STUDY OUT_DIR --workers 12 [--libs GO_BP,KEGG
 - `findmarkers_rescue.R` + `compare_rescue.py`: правило спасения авторов (`FindMarkers` HO и AZI против RA, `min.pct` 0.1, `|log2FC_HO| > 0.25`, `recovery_ratio < 0.9`) на экспорте счётчиков h5ad; сверка с таблицей порта `rescue_port.py`.
 - `make_xlsx_from_findmarkers.py`: `AEC rescue gene.xlsx` в колонках таблиц авторов (у авторов листа для AEC нет).
 - `make_inputs.py`, `run_violins.sh`: вход и запуск готовых скрипок рукописи (`rat_panel_variants/build_all_panel_variants.py`) для AEC; `tree_edits.diff` — правки копии дерева `c2s-puma-std/grid/tree`.
+
+## AEC: энергетическая дистанция (рис. 5-S1)
+
+`scripts/build_figures_aec.py` — полная копия рукописного `analyses/2026-11-23_manuscript_figures_model300/scripts/build_figures.py`; дифф к нему `scripts/build_figures_aec_edits.diff`. Формула и построение (`_energy_parts`, `grid/lib/a8_baselines.py`, `decide.energy_groups`) не менялись. Заменено:
+
+- **Реальные клетки.** Все 311 клеток AEC из готовой сборки `retrain_prompt_std/builds/rat_aec_eval_upper`: прямые записи `sft_dataset_bidir/{train,valid,test}.jsonl`, выбранные по `sft_example_registry.csv` (`gt` = предложение клетки, собранное самим конвейером). Так же готовый скрипт 09.12 выбирает реальные клетки обученных типов; в нём они берутся из `test_t10.jsonl` вывода инференса, а у AEC такого файла с реальными предложениями нет (инференс по `inference.jsonl` без ответа).
+- **Сгенерированные клетки.** 300 на условие из `results/2026-12-15_aec_ready/inputs/infer/test_t10.jsonl` (гены в верхнем регистре, как в сборке).
+- **Остальное.** Тип клеток AEC (`D.CT_MAP`), три крысиных состояния, панели 1×3, имена файлов `Figure_5-S1_energy_AEC.*`.
+
+Числа обученных типов для сравнения берутся из таблицы 09.12 того же кода: `results/2026-12-09_rep300_model_compare/manuscript_figures/2026-11-19_1543_rodent_drugs_full/figures/Figure_5-S1_energy.csv`. Прежние расчёты энергии (15.12) стёрты: предложения реальных клеток в них собирались моим кодом, а не конвейером.
 
 ## Что не проверено / ограничения
 
