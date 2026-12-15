@@ -20,10 +20,16 @@ cells of the same groups beside them) and control without treatment (model only)
 With --aec-references (and the three AEC jsonl) the script computes the references for the energy of AEC: measured AEC against
 the measured cells of each other rat type, generated AEC against the measured cells of each type, generated AEC against the
 model's generated gCap / aCap / VEC / pericyte, same condition (Figure_5-S1_aec_references.csv / .png).
+With --matrix (and the three AEC jsonl) the script computes, for each condition, the energy between ALL pairs of groups: the measured
+cells of the 22 cell types of the rat h5ad, the generated AEC and the generated gCap / aCap / VEC / pericyte (300 cells each). It draws one
+heatmap per condition, groups ordered by average-linkage clustering of the square root of the energy in hyperoxia
+(Figure_5-S1_matrix_<condition>.png, long table Figure_5-S1_matrix.csv).
 """
 from __future__ import annotations
 
 import json
+import multiprocessing as mp
+import os
 import shutil
 import subprocess
 import sys
@@ -41,7 +47,8 @@ TRAINED = "--trained" in sys.argv[2:]
 VS_TYPES = "--vs-types" in sys.argv[2:]
 GEN_GROUPS = "--generated-groups" in sys.argv[2:]
 AEC_REFS = "--aec-references" in sys.argv[2:]
-MODEL_JSONL = [Path(p) for p in sys.argv[2:] if p not in ("--trained", "--vs-types", "--generated-groups", "--aec-references")]
+MATRIX = "--matrix" in sys.argv[2:]
+MODEL_JSONL = [Path(p) for p in sys.argv[2:] if p not in ("--trained", "--vs-types", "--generated-groups", "--aec-references", "--matrix")]
 OUT_DIR = RUN_DIR / "figures"
 DRAW = RUN_DIR / "work" / "draw"
 VIOLINS = RUN_DIR / "work/violins/runs/newgrid_lr1e-4_ep4_s42/violins"
@@ -411,6 +418,113 @@ def build_s1_aec_references() -> None:
     print("-> Figure_5-S1_aec_references")
 
 
+_MX: dict = {}
+
+
+def _matrix_pair(job):
+    """Energy of one pair of groups of the matrix; the first group is the measured side, as in _energy_parts everywhere else."""
+    c, a, b = job
+    k = ("Rattus", "pair", c)
+    G = _MX["G"][c]
+    return c, a, b, _energy_parts(_MX["D"], {k: [{"gt": x} for x in G[a]]}, {k: G[b]}, [k], "Rattus")[3]
+
+
+def build_s1_matrix() -> None:
+    """Energy between all pairs of groups, per condition (RA, HO, AZI): measured cells of the 22 cell types of the rat h5ad
+    (real_groups_all_types) and the model's generated cells, 300 each, for AEC (the three AEC jsonl) and for the four trained
+    types (all_rep300_results.jsonl, rat, forward prompts). Gene symbols are upper-cased on every side. The pairs are computed in
+    parallel; each pair is one _energy_parts call, so the numbers equal those of --aec-references and --vs-types."""
+    from scipy.cluster.hierarchy import leaves_list, linkage
+    from scipy.spatial.distance import squareform
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import rodent_camerapr as RC
+    D = _calibrated_decide()
+    D.CT_MAP["arterial endothelial cell"] = "AEC"
+    up = {}
+
+    def U(sentence):
+        return [up.get(s) or up.setdefault(s, s.upper()) for s in sentence]
+
+    real = real_groups_all_types()
+    for k in list(real):
+        real[k] = [U(x["gt"]) for x in real[k]]
+    gen = {}
+    for path in MODEL_JSONL:
+        for key, cells in D.energy_groups(path).items():
+            gen[key] = [U(c["pred"]) for c in cells]
+    rep = {}
+    for line in open(RC.RegistrySource.REP300):
+        r = json.loads(line)
+        if r["source"] == "rat" and r["direction"] == "fwd":
+            rep.setdefault((r["condition"], RC.CT_OF[r["cell_type"]]), []).append(r["pred"].strip().split())
+    conds = ("RA", "HO", "AZI")
+    labels = sorted({k[1] for k in real})
+    G = {c: {f"real {t}": real[("Rattus", t, c)] for t in labels} for c in conds}
+    for c in conds:
+        G[c]["generated AEC"] = gen[("Rattus", "AEC", c)]
+        for ct in CT_ORDER:
+            G[c][f"generated {ct}"] = rep[(c, ct)]
+    names = list(G["HO"])
+    jobs = [(c, names[i], names[j]) for c in conds for i in range(len(names)) for j in range(i + 1, len(names))]
+    jobs.sort(key=lambda j: -(len(G[j[0]][j[1]]) + len(G[j[0]][j[2]])) ** 2)
+    _MX["D"], _MX["G"] = D, G
+    workers = min(8, os.cpu_count() or 1)
+    print(f"  {len(names)} groups, {len(jobs)} pairs, {workers} workers", flush=True)
+    rows = []
+    with mp.get_context("fork").Pool(workers) as pool:
+        for n, (c, a, b, e) in enumerate(pool.imap_unordered(_matrix_pair, jobs, chunksize=1), 1):
+            rows.append({"condition": c, "group_a": a, "group_b": b, "n_a": len(G[c][a]), "n_b": len(G[c][b]), "energy": e})
+            if n % 100 == 0:
+                print(f"  {n}/{len(jobs)} pairs", flush=True)
+    df = pd.DataFrame(rows).sort_values(["condition", "group_a", "group_b"])
+    df.to_csv(OUT_DIR / "Figure_5-S1_matrix.csv", index=False)
+
+    def matrix(c):
+        M = np.full((len(names), len(names)), np.nan)
+        for r in df[df.condition == c].itertuples():
+            i, j = names.index(r.group_a), names.index(r.group_b)
+            M[i, j] = M[j, i] = r.energy
+        return M
+
+    order = leaves_list(linkage(squareform(np.sqrt(np.nan_to_num(np.clip(matrix("HO"), 0, None))), checks=False), "average"))
+    PS.apply()
+    title = {"RA": "room air", "HO": "hyperoxia", "AZI": "hyperoxia + azithromycin"}
+    cmap = plt.get_cmap("cividis").copy()
+    cmap.set_bad("#f3f3ef")
+    for c in conds:
+        M = matrix(c)[np.ix_(order, order)]
+        S = np.sqrt(np.clip(M, 0, None))
+        fig, ax = plt.subplots(figsize=(11.6, 10.4), layout="constrained")
+        im = ax.imshow(np.ma.masked_invalid(S), cmap=cmap, vmin=0, vmax=np.nanmax(S))
+        for i in range(len(order)):
+            for j in range(len(order)):
+                e = M[i, j]
+                if np.isnan(e):
+                    continue
+                s = f"{e:.2f}" if e < 1 else f"{e:.1f}" if e < 10 else f"{e:.0f}"
+                ax.text(j, i, s, ha="center", va="center", fontsize=5.6, color="white" if S[i, j] < 0.55 * np.nanmax(S) else "black")
+        lab = [f"{names[k]} (n={len(G[c][names[k]])})" for k in order]
+        ax.set_xticks(range(len(order)), lab, rotation=90, fontsize=7.2)
+        ax.set_yticks(range(len(order)), lab, fontsize=7.2)
+        for tl in list(ax.get_xticklabels()) + list(ax.get_yticklabels()):
+            gen_label = tl.get_text().startswith("generated")
+            tl.set_color("#7a4fc4" if gen_label else INK)
+            tl.set_fontweight("bold" if gen_label else "normal")
+        ax.tick_params(length=0)
+        cb = fig.colorbar(im, ax=ax, shrink=0.55, pad=0.01)
+        cb.set_label("square root of the energy distance (colour only; the numbers in the cells are the energy)", fontsize=PS.FS_LABEL - 2)
+        ax.set_title(f"Energy distance between all groups, {title[c]}; generated groups in purple", fontsize=PS.FS_SUPTITLE - 1, color=INK, loc="left")
+        PS.save(fig, OUT_DIR / f"Figure_5-S1_matrix_{c}.png")
+        PS.save(fig, OUT_DIR / f"Figure_5-S1_matrix_{c}.pdf")
+        plt.close(fig)
+        print(f"-> Figure_5-S1_matrix_{c}")
+        d = df[df.condition == c]
+        for g in [x for x in names if x.startswith("generated")]:
+            m = d[(d.group_a == g) | (d.group_b == g)].copy()
+            m["other"] = np.where(m.group_a == g, m.group_b, m.group_a)
+            print(f"  {c:3s} {g:18s} nearest: " + ", ".join(f"{o} {e:.2f}" for o, e in m.sort_values("energy")[["other", "energy"]].head(5).itertuples(index=False)))
+
+
 # (label, source, condition) of the prompts in all_rep300_results.jsonl, treatment "none" in all of them; then the study of
 # rodent_camerapr.py and its condition that hold the measured cells of the same group (None: model only)
 GEN_SETS = {
@@ -554,7 +668,7 @@ def main() -> None:
     assert OUT_DIR.is_dir() and not any(OUT_DIR.iterdir()), f"{OUT_DIR} must exist and be empty"
     assert not DRAW.exists(), f"{DRAW} exists"
     (build_s1_trained() if TRAINED else build_s1_vs_types() if VS_TYPES else
-     build_s1_generated_groups() if GEN_GROUPS else build_s1_aec_references() if AEC_REFS else build_s1_energy())
+     build_s1_matrix() if MATRIX else build_s1_generated_groups() if GEN_GROUPS else build_s1_aec_references() if AEC_REFS else build_s1_energy())
 
 
 if __name__ == "__main__":
