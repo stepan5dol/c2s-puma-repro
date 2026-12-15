@@ -1,0 +1,78 @@
+--- ../../2026-11-23_manuscript_figures_model300/scripts/build_figures.py	2026-11-24 12:52:34
++++ build_figures_energy_aec.py	2026-12-15 11:19:27
+@@ -28,8 +28,7 @@
+ OUT_DIR = RUN_DIR / "figures"
+ DRAW = RUN_DIR / "work" / "draw"
+ VIOLINS = RUN_DIR / "work/violins/runs/newgrid_lr1e-4_ep4_s42/violins"
+-TEST_JSONL = BASE / ("retrain_prompt/results/puma_answers/xdisk/vkalin/dolzhenko/c2s/results/"
+-                     "2026-11-16_132201_puma-a100mig-repro-ep4-fp32-lr1e-4-s42/inference_float32/test_t10.jsonl")
++TEST_JSONL = RUN_DIR / "aec_real_cells.jsonl"  # aec_energy_prepare.py
+ ANALYSIS = BASE / "retrain_v2/analysis"
+ TREE_ANALYSIS = BASE / "retrain_v2/c2s-puma-std/grid/tree/retrain_v2/analysis"
+ NPZ_MODEL = TREE_ANALYSIS / "reports/rank_expr_model_k2000.npz"
+@@ -44,7 +43,7 @@
+ 
+ K = 2000
+ CH.K = K
+-CTS = ["gCap", "aCap", "Pericyte", "VEC"]
++CTS = ["AEC"]
+ DRAW_SCRIPTS = ["build_panelC_dotplot.py", "venn_rat_human_model_run4.py", "build_main_figure.py",
+                 "deck_figures.py", "ortho.py"]
+ ORTHO_DATA = ["ortholog_pairs.tsv", "ortholog_pairs.provenance.json", "hgnc_complete_set.tsv", "genes_rat_rgd.tsv"]
+@@ -131,6 +130,7 @@
+ def build_s1_energy() -> None:
+     sys.path.insert(0, str(GRID_LIB))
+     import decide as D
++    D.CT_MAP["arterial endothelial cell"] = "AEC"
+     z = np.load(NPZ_MODEL, allow_pickle=True)
+     assert int(z["k"]) == K, f"{NPZ_MODEL} is not the K = {K} fit"
+     rat_model = rem.fit(BASE / "rat.ho.azi.integrated.h5ad", k=K)
+@@ -140,12 +140,8 @@
+     for path in MODEL_JSONL:
+         for key, cells in D.energy_groups(path).items():
+             gen[key] = [c["pred"] for c in cells]
+-    states = [("Rattus", "RA", "Rat, room air"), ("Rattus", "HO", "Rat, hyperoxia"),
+-              ("Rattus", "AZI", "Rat, hyperoxia + azithromycin"),
+-              ("Homo", "He22", "Human, fetal lung GW24"), ("Homo", "Term0d", "Human, term-born day 7"),
+-              ("Homo", "Term20d", "Human, term-born day 20"),
+-              ("Homo", "Acute", "Human, acute preterm injury wk 26"),
+-              ("Homo", "BPD", "Human, BPD 7 months"), ("Homo", "BPD-PH", "Human, BPD-PH 7 months")]
++    states = [("Rattus", "RA", "Rat AEC, room air"), ("Rattus", "HO", "Rat AEC, hyperoxia"),
++              ("Rattus", "AZI", "Rat AEC, hyperoxia + azithromycin")]
+     rows, panels = [], []
+     for sp, cond, label in states:
+         keys = [(sp, ct, cond) for ct in CTS if len(g.get((sp, ct, cond), [])) >= 5]
+@@ -155,13 +151,13 @@
+             rows.append({"species": sp, "condition": cond, "state": label, "cell_type": ct_label, "n_cells": n,
+                          "n_generated": n_gen, "energy": e, "mean_measured_measured": rr.mean(),
+                          "mean_generated_measured": cross.mean(), "mean_generated_generated": pp.mean()})
+-            if ct_label == "gCap":
++            if ct_label == "AEC":
+                 panels.append((label, n, n_gen, rr, cross, pp, e))
+             print(f"  {sp} {label:34s} {ct_label:8s} n={n:4d} generated={n_gen:4d} energy={e:.3f}")
+     pd.DataFrame(rows).to_csv(OUT_DIR / "Figure_5-S1_energy.csv", index=False)
+ 
+     PS.apply()
+-    fig, axes = plt.subplots(3, 3, figsize=(PS.FIG_W, 7.4), layout="constrained", sharey=True)
++    fig, axes = plt.subplots(1, 3, figsize=(PS.FIG_W, 3.2), layout="constrained", sharey=True)
+     for ax, (label, n, n_gen, rr, cross, pp, e) in zip(axes.ravel(), panels):
+         deck_style(ax)
+         for arr, color, lab in ((rr, PS.GT_COLOR, "measured – measured"),
+@@ -183,7 +179,7 @@
+         ax.set_ylabel("Cumulative fraction of pairs", fontsize=PS.FS_LABEL - 0.5)
+     h, lab = axes[0, 0].get_legend_handles_labels()
+     fig.legend(h, lab, loc="outside lower center", ncol=3, frameon=False, fontsize=PS.FS_LEGEND)
+-    fig.suptitle("General capillary endothelial cells: distances behind the energy distance", fontsize=PS.FS_SUPTITLE)
++    fig.suptitle("Arterial endothelial cells: distances behind the energy distance", fontsize=PS.FS_SUPTITLE)
+     PS.save(fig, OUT_DIR / "Figure_5-S1_energy.png")
+     PS.save(fig, OUT_DIR / "Figure_5-S1_energy.pdf")
+     plt.close(fig)
+@@ -193,8 +189,6 @@
+ def main() -> None:
+     assert OUT_DIR.is_dir() and not any(OUT_DIR.iterdir()), f"{OUT_DIR} must exist and be empty"
+     assert not DRAW.exists(), f"{DRAW} exists"
+-    copy_violins()
+-    draw_manuscript_figures()
+     build_s1_energy()
+ 
+ 
