@@ -4,12 +4,13 @@ measured cells kept CONTINUOUS.
 
 Copy of analyses/2026-11-23_manuscript_figures_model300/scripts/build_figures.py (diff in build_figures_aec_edits.diff).
 The manuscript script turns the measured cells into cell sentences and then into numbers by rank, as it does the
-generated ones. Here only the generated cells are decoded from ranks (rank_expr_model.reconstruct_batch); the measured
-cells are their own expression, log1p CP10k with each cell's top K = 2000 genes (common_real.truncate_topk), the way the
-real cells enter cameraPR (rodent_camerapr.py). Gene domain, distances and the energy formula are those of
-grid/lib/a8_baselines.py.
-Cells: AEC (311 measured, 300 generated per condition) and, for scale, the four trained rat types (measured: test split of
-the rodent_drugs_v1 build; generated: the 2026-12-09 300 per prompt).
+generated ones. Here the measured cells are their own expression and only the generated cells are decoded from ranks,
+both by the functions of the cameraPR / rat violins path, called as they are (see measured_and_generated):
+  measured   updown_core.load_real_counts_by_barcode + common_real.truncate_topk (K = 2000)
+  generated  rodent_camerapr.py sources (rank_expr_model.reconstruct_batch of the raw generated sentences)
+Gene domain, distances and the energy formula are those of grid/lib/a8_baselines.py (_energy_parts below).
+Cells: AEC (311 measured, 300 generated per condition) and, for scale, the four trained rat types (measured: test split
+of the rodent_drugs_v1 build; generated: the 300 per prompt of rodent_drugs_full).
 usage: python3 build_figures_aec.py <run folder>      (run folder exists, with an empty figures/ inside)
 """
 from __future__ import annotations
@@ -31,8 +32,7 @@ RUN_DIR = Path(sys.argv[1]).resolve()
 OUT_DIR = RUN_DIR / "figures"
 DRAW = RUN_DIR / "work" / "draw"
 VIOLINS = RUN_DIR / "work/violins/runs/newgrid_lr1e-4_ep4_s42/violins"
-PREPARED_RAT = BASE / ("retrain_v2/results/2026-12-09_rep300_model_compare/prepared/"
-                       "2026-11-19_1543_rodent_drugs_full/rat.jsonl")
+AEC_REGISTRY = BASE / "retrain_v2/retrain_prompt_std/builds/rat_aec_eval_upper/cell_split_registry.csv"
 TRAINED_REGISTRY = BASE / "retrain_v2/retrain_prompt_std/builds/rodent_drugs_v1/cell_split_registry.csv"
 ANALYSIS = BASE / "retrain_v2/analysis"
 TREE_ANALYSIS = BASE / "retrain_v2/c2s-puma-std/grid/tree/retrain_v2/analysis"
@@ -127,37 +127,45 @@ def _energy_parts(D, pairs):
     return rr, cross, pp, 2 * cross.mean() - rr.mean() - pp.mean()
 
 
-def measured_and_generated(D, rat_model):
-    """(cell type, condition) -> (R, P) for AEC and the four trained rat types.
-    AEC: the source of the AEC cameraPR (rodent_camerapr.build_study("aec")): all 311 measured cells, the 300 generations
-    per condition of inputs/rat300. Trained types: the measured cells of the test split of the rodent_drugs_v1 build (as
-    the manuscript's energy takes held-out cells) and the 300 generations of rodent_drugs_full that the 2026-12-09 energy
-    run used (prepared/.../rat.jsonl)."""
+def measured_and_generated(genes_of_rat_h5ad=None):
+    """(cell type, condition) -> (R, P) for AEC and the four trained rat types, nothing converted by code of this file.
+    R, measured: updown_core.load_real_counts_by_barcode (the rat violins' loader, log1p CPM10k "EXACT same recipe as
+    rank_expr_model._fit_from_matrix") for the cells of the build registries, then common_real.truncate_topk as in the
+    cameraPR export. AEC: the 311 cells of the rat_aec_eval_upper registry. Trained types: the cells of the test split of
+    the rodent_drugs_v1 registry (held out, as the manuscript's energy takes them).
+    P, generated: the cameraPR sources of rodent_camerapr.py, i.e. rank_expr_model.reconstruct_batch of the raw generated
+    sentences: build_study("aec") for AEC (inputs/rat300), build_study("rat_azithromycin") for the trained types
+    (all_rep300_results.jsonl of rodent_drugs_full)."""
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import rodent_camerapr as RC
-    src = RC.build_study("aec", ["GO_BP"]).source
-    assert list(rat_model.gene_names) == list(src.genes), "decoder and cells are not on the same gene axis"
-    top = RC.CR.truncate_topk
-    out = {("AEC", c): (top(src.real("AEC", c)), src.generated("AEC", c)) for c in ("RA", "HO", "AZI")}
-    reg = pd.read_csv(TRAINED_REGISTRY, usecols=["barcode", "source", "split"])
-    test = src.a.obs_names.isin(set(reg.loc[(reg.source == "rat") & (reg.split == "test"), "barcode"]))
-    X = src.a.layers["counts"]
-    cond = src.a.obs["orig.ident"].astype(str).values
-    ct = src.a.obs["cell_type_lab_fine"].astype(str).values
-    gen = D.energy_groups(PREPARED_RAT)
+    sys.path.insert(0, str(TREE_ANALYSIS / "real_counts_suite_ortho" / "rat_panel_variants"))
+    import updown_core as UC
+    aec = RC.build_study("aec", ["GO_BP"]).source
+    trn = RC.build_study("rat_azithromycin", ["GO_BP"]).source
+    genes = list(aec.genes)
+    assert [g.upper() for g in genes] == list(trn.genes), "the two sources are not on the same gene axis"
+    areg = pd.read_csv(AEC_REGISTRY, usecols=["barcode", "condition", "cell_type"])
+    treg = pd.read_csv(TRAINED_REGISTRY, usecols=["barcode", "source", "condition", "cell_type", "split"])
+    treg = treg[(treg.source == "rat") & (treg.split == "test")]
+    real = UC.load_real_counts_by_barcode(list(areg.barcode) + list(treg.barcode), genes)
+    assert len(real) == len(areg) + len(treg), "barcodes of the registries missing in the h5ad"
+
+    def measured(reg, raw_ct, cond):
+        bc = reg.loc[(reg.cell_type == raw_ct) & (reg.condition == cond), "barcode"]
+        return RC.CR.truncate_topk(np.stack([real[b] for b in bc]))
+
+    conds = ("RA", "HO", "AZI")
+    out = {("AEC", c): (measured(areg, "AEC", c), aec.generated("AEC", c)) for c in conds}
     for label, raw in (("gCap", "gCAP"), ("aCap", "aCAP"), ("Pericyte", "Peri"), ("VEC", "VEC")):
-        for c in ("RA", "HO", "AZI"):
-            rows = np.where((ct == raw) & (cond == c) & test)[0]
-            P = rem.reconstruct_batch([x["pred"] for x in gen[("Rattus", label, c)]], rat_model, K)
-            out[(label, c)] = (top(RC.log1p_cpm(X[rows])), P)
+        for c in conds:
+            out[(label, c)] = (measured(treg, raw, c), trn.generated(label, c))
     return out
 
 
 def build_s1_energy() -> None:
     sys.path.insert(0, str(GRID_LIB))
     import decide as D
-    rat_model = rem.fit(BASE / "rat.ho.azi.integrated.h5ad", k=K)
-    pairs = measured_and_generated(D, rat_model)
+    pairs = measured_and_generated()
     states = [("Rattus", "RA", "Rat, room air"), ("Rattus", "HO", "Rat, hyperoxia"),
               ("Rattus", "AZI", "Rat, hyperoxia + azithromycin")]
     rows, panels = [], []
