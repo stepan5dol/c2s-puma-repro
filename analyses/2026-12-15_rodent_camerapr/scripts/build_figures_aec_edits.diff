@@ -1,5 +1,5 @@
 --- ../../2026-11-23_manuscript_figures_model300/scripts/build_figures.py	2026-11-24 12:52:34
-+++ build_figures_aec.py	2026-12-15 16:00:26
++++ build_figures_aec.py	2026-12-15 16:06:15
 @@ -1,16 +1,21 @@
  #!/usr/bin/env python3
 -"""Figure 5 and Figures 5-S1 to 5-S8 of the manuscript for newgrid_lr1e-4_ep4_s42.
@@ -81,10 +81,25 @@
          dom = D.domain(R, P)
          R, P = R[:, dom], P[:, dom]
          rr.append(D.pdist(R)), cross.append(D.cdist(P, R).ravel()), pp.append(D.pdist(P))
-@@ -128,40 +127,64 @@
+@@ -128,40 +127,75 @@
      return rr, cross, pp, 2 * cross.mean() - rr.mean() - pp.mean()
  
  
++_SRC: dict = {}
++
++
++def _sources() -> dict:
++    """rodent_camerapr.py sources and the rat violins' loader, built once per run."""
++    if not _SRC:
++        sys.path.insert(0, str(Path(__file__).resolve().parent))
++        sys.path.insert(0, str(TREE_ANALYSIS / "real_counts_suite_ortho" / "rat_panel_variants"))
++        import rodent_camerapr as RC
++        import updown_core as UC
++        _SRC.update(RC=RC, UC=UC, aec=RC.build_study("aec", ["GO_BP"]).source,
++                    trn=RC.build_study("rat_azithromycin", ["GO_BP"]).source)
++    return _SRC
++
++
 +def measured_and_generated(genes_of_rat_h5ad=None):
 +    """(cell type, condition) -> (R, P) for AEC and the four trained rat types, nothing converted by code of this file.
 +    R, measured: updown_core.load_real_counts_by_barcode (the rat violins' loader, log1p CPM10k "EXACT same recipe as
@@ -94,12 +109,8 @@
 +    P, generated: the cameraPR sources of rodent_camerapr.py, i.e. rank_expr_model.reconstruct_batch of the raw generated
 +    sentences: build_study("aec") for AEC (inputs/rat300), build_study("rat_azithromycin") for the trained types
 +    (all_rep300_results.jsonl of rodent_drugs_full)."""
-+    sys.path.insert(0, str(Path(__file__).resolve().parent))
-+    import rodent_camerapr as RC
-+    sys.path.insert(0, str(TREE_ANALYSIS / "real_counts_suite_ortho" / "rat_panel_variants"))
-+    import updown_core as UC
-+    aec = RC.build_study("aec", ["GO_BP"]).source
-+    trn = RC.build_study("rat_azithromycin", ["GO_BP"]).source
++    S = _sources()
++    RC, UC, aec, trn = S["RC"], S["UC"], S["aec"], S["trn"]
 +    genes = list(aec.genes)
 +    assert [g.upper() for g in genes] == list(trn.genes), "the two sources are not on the same gene axis"
 +    areg = pd.read_csv(AEC_REGISTRY, usecols=["barcode", "condition", "cell_type"])
@@ -168,7 +179,7 @@
      for ax, (label, n, n_gen, rr, cross, pp, e) in zip(axes.ravel(), panels):
          deck_style(ax)
          for arr, color, lab in ((rr, PS.GT_COLOR, "measured – measured"),
-@@ -177,24 +200,21 @@
+@@ -177,25 +211,203 @@
          ax.set_xlim(lo - 0.03 * (hi - lo), hi + 0.03 * (hi - lo))
          ax.grid(True, color=GRID, lw=0.6)
          ax.tick_params(labelsize=PS.FS_TICK - 1.5, colors=MUTED)
@@ -191,13 +202,196 @@
      plt.close(fig)
 -    print("-> Figure_5-S1_energy")
 +    print("-> Figure_5-S1_energy_AEC")
++
++# ---------------------------------------------------------------------------------------------------------------
++# --matrix: energy between all pairs of groups, per condition
++# ---------------------------------------------------------------------------------------------------------------
++CONDS = ("RA", "HO", "AZI")
++REAL_OF = {"AEC": "AEC", "gCap": "gCAP", "aCap": "aCAP", "Pericyte": "Peri", "VEC": "VEC"}  # names of the rat h5ad
++MOUSE_STUDY, MOUSE_OF_COND = "mouse_HMGB1", {"RA": "control_saline", "HO": "BPD_saline"}
++MIN_CELLS = 5  # a group with fewer cells is not compared (energy of 1-4 cells says nothing)
++SMALL_ENDO = ["real AEC", "real gCAP", "real aCAP", "real VEC", "real LEC"]
++SMALL_OTHER = ["real Peri", "real AT2", "real AF1", "real AM", "real T cell"]  # trained mural type + largest type of the other lineages
++_MX: dict = {}
++
++
++def matrix_groups():
++    """G[(condition, name)] = cells x genes. Real rat cells: AEC, gCAP, aCAP, VEC, Peri as in measured_and_generated (AEC all
++    311, the four trained types the test split); every other type of the rat h5ad all its cells, through the same loader
++    (updown_core.load_real_counts_by_barcode + common_real.truncate_topk). Generated: the five groups of
++    measured_and_generated (300 each). Mouse, real: the cells of rodent_camerapr.py's mouse_HMGB1 source
++    (control_saline against RA, BPD_saline against HO), top-K as the rat ones, on the gene axis shared with the rat
++    (upper-case symbols)."""
++    S = _sources()
++    RC, UC, aec = S["RC"], S["UC"], S["aec"]
++    top = RC.CR.truncate_topk
++    G = {}
++    for (ct, c), (R, P) in measured_and_generated().items():
++        G[(c, f"real {REAL_OF[ct]}")], G[(c, f"generated {ct}")] = R, P
++    obs = aec.a.obs
++    lab, cond = obs["cell_type_lab_fine"].astype(str), obs["orig.ident"].astype(str)
++    others = sorted(set(lab) - set(REAL_OF.values()))
++    real = UC.load_real_counts_by_barcode(list(obs.index[lab.isin(others) & cond.isin(CONDS)]), list(aec.genes))
++    for t in others:
++        for c in CONDS:
++            bc = obs.index[(lab == t) & (cond == c)]
++            G[(c, f"real {t}")] = top(np.stack([real[b] for b in bc]))
++    del real
++    ms = RC.build_study(MOUSE_STUDY, ["GO_BP"]).source
++    rat_at = {g.upper(): i for i, g in enumerate(aec.genes)}
++    mouse_at = {g: i for i, g in enumerate(ms.genes)}
++    shared = [g for g in ms.genes if g in rat_at]
++    _MX["rat_idx"], _MX["mouse_idx"] = np.array([rat_at[g] for g in shared]), np.array([mouse_at[g] for g in shared])
++    print(f"  genes of the rat axis {len(aec.genes)}, of the mouse axis {len(ms.genes)}, shared (upper case) {len(shared)}", flush=True)
++    skipped = []
++    for c, mc in MOUSE_OF_COND.items():
++        for ct in RC.MOUSE_CT:
++            M = ms.real(ct, mc)
++            if M is None or len(M) < MIN_CELLS:
++                skipped.append(f"mouse real {ct} {c} (n={0 if M is None else len(M)})")
++                continue
++            G[(c, f"mouse real {ct}")] = top(M)
++    return G, skipped
  
  
++def _matrix_pair(job):
++    c, a, b, cross = job
++    A, B = _MX["G"][(c, a)], _MX["G"][(c, b)]
++    if cross:  # rat group against a mouse group: the shared genes only
++        A, B = A[:, _MX["rat_idx"]], B[:, _MX["mouse_idx"]]
++    return c, a, b, _energy_parts(_MX["D"], [(A, B)])[3]
++
++
++def _draw_matrix(ax, fig, M, rows, cols, n, title, frame=()):
++    cmap = plt.get_cmap("cividis").copy()
++    cmap.set_bad("#f3f3ef")
++    S = np.sqrt(np.clip(M, 0, None))
++    top = np.nanmax(S)
++    im = ax.imshow(np.ma.masked_invalid(S), cmap=cmap, vmin=0, vmax=top, aspect="auto")
++    for i in range(M.shape[0]):
++        for j in range(M.shape[1]):
++            e = M[i, j]
++            if not np.isnan(e):
++                s = f"{e:.2f}" if e < 1 else f"{e:.1f}" if e < 10 else f"{e:.0f}"
++                ax.text(j, i, s, ha="center", va="center", fontsize=5.6 if M.shape[0] > 10 else 7.5,
++                        color="white" if S[i, j] < 0.55 * top else "black")
++    for i, j in frame:
++        ax.add_patch(plt.Rectangle((j - 0.5, i - 0.5), 1, 1, fill=False, ec="#e8a317", lw=2.2))
++    ax.set_xticks(range(len(cols)), [f"{x} (n={n[x]})" for x in cols], rotation=90, fontsize=7.2)
++    ax.set_yticks(range(len(rows)), [f"{x} (n={n[x]})" for x in rows], fontsize=7.2)
++    for tl in list(ax.get_xticklabels()) + list(ax.get_yticklabels()):
++        gen = tl.get_text().startswith("generated")
++        tl.set_color("#7a4fc4" if gen else INK)
++        tl.set_fontweight("bold" if gen else "normal")
++    ax.tick_params(length=0)
++    ax.set_title(title, fontsize=PS.FS_SUPTITLE - 1, color=INK, loc="left")
++    return im
++
++
++def build_s1_matrix() -> None:
++    from scipy.cluster.hierarchy import leaves_list, linkage
++    from scipy.spatial.distance import squareform
++    sys.path.insert(0, str(GRID_LIB))
++    import decide as D
++    import multiprocessing as mp
++    import os
++    G, skipped = matrix_groups()
++    print("  not compared (fewer than %d cells): %s" % (MIN_CELLS, skipped or "none"), flush=True)
++    names = sorted({k[1] for k in G if not k[1].startswith("mouse")}, key=lambda s: (s.startswith("generated"), s))
++    jobs = []
++    for c in CONDS:
++        here = [x for x in names if (c, x) in G]
++        jobs += [(c, here[i], here[j], False) for i in range(len(here)) for j in range(i + 1, len(here))]
++        jobs += [(c, g, m, True) for g in here if g.startswith("generated") for m in
++                 sorted(k[1] for k in G if k[0] == c and k[1].startswith("mouse"))]
++    jobs.sort(key=lambda j: -(len(G[(j[0], j[1])]) + len(G[(j[0], j[2])])) ** 2)
++    _MX["D"], _MX["G"] = D, G
++    workers = max(1, (os.cpu_count() or 2) - 2)
++    print(f"  {len(names)} rat groups, {len(jobs)} pairs, {workers} workers", flush=True)
++    rows = []
++    with mp.get_context("fork").Pool(workers) as pool:
++        for n, (c, a, b, e) in enumerate(pool.imap_unordered(_matrix_pair, jobs, chunksize=1), 1):
++            rows.append({"condition": c, "group_a": a, "group_b": b, "n_a": len(G[(c, a)]), "n_b": len(G[(c, b)]),
++                         "shared_genes_only": b.startswith("mouse"), "energy": e})
++            if n % 100 == 0:
++                print(f"  {n}/{len(jobs)} pairs", flush=True)
++    df = pd.DataFrame(rows).sort_values(["condition", "group_a", "group_b"])
++    df.to_csv(OUT_DIR / "Figure_5-S1_matrix.csv", index=False)
++    E = {(r.condition, r.group_a, r.group_b): r.energy for r in df.itertuples()}
++    E.update({(c, b, a): e for (c, a, b), e in list(E.items())})
++    n_of = {c: {x: len(G[(c, x)]) for (cc, x) in G if cc == c} for c in CONDS}
++
++    # the diagonal of the matrix is the energy table of the AEC run: same function, same cells
++    tab = pd.read_csv(sorted(RUN_DIR.parent.glob("*_aec_energy_cameraPR_functions/figures/Figure_5-S1_energy_AEC.csv"))[-1])
++    worst = 0.0
++    for ct in CTS:
++        for c in CONDS:
++            ref = float(tab[(tab.cell_type == ct) & (tab.condition == c)].energy.iloc[0])
++            worst = max(worst, abs(ref - E[(c, f"generated {ct}", f"real {REAL_OF[ct]}")]))
++    print(f"  check: generated X against real X, largest difference to the energy table of the AEC run: {worst:.2e}", flush=True)
++
++    PS.apply()
++    title = {"RA": "room air", "HO": "hyperoxia", "AZI": "hyperoxia + azithromycin"}
++
++    def square(c, lst):
++        return np.array([[np.nan if a == b else E.get((c, a, b), np.nan) for b in lst] for a in lst])
++
++    ho = square("HO", names)
++    order = leaves_list(linkage(squareform(np.sqrt(np.clip(np.nan_to_num(ho), 0, None)), checks=False), "average"))
++    ordered = [names[k] for k in order]
++    note = "; real gCAP, aCAP, VEC, Peri: test cells only"
++    for c in CONDS:
++        fig, ax = plt.subplots(figsize=(11.6, 10.4), layout="constrained")
++        im = _draw_matrix(ax, fig, square(c, ordered), ordered, ordered, n_of[c],
++                          f"Energy distance between all groups, {title[c]}; generated groups in purple{note}")
++        cb = fig.colorbar(im, ax=ax, shrink=0.55, pad=0.01)
++        cb.set_label("square root of the energy distance (colour only; the numbers in the cells are the energy)",
++                     fontsize=PS.FS_LABEL - 2)
++        PS.save(fig, OUT_DIR / f"Figure_5-S1_matrix_{c}.png")
++        PS.save(fig, OUT_DIR / f"Figure_5-S1_matrix_{c}.pdf")
++        plt.close(fig)
++        print(f"-> Figure_5-S1_matrix_{c}")
++
++    # the selected version: the five generated groups against groups of five kinds
++    gens = [f"generated {ct}" for ct in CTS]
++    for c in CONDS:
++        blocks = [("the model against itself", gens), ("real rat endothelium", SMALL_ENDO),
++                  ("real rat cells of other types", SMALL_OTHER),
++                  ("real mouse cells, other species", [x for x in (f"mouse real {t}" for t in ("gCap", "aCap", "VEC", "Pericyte"))
++                                                         if (c, x) in G])]
++        blocks = [(t, b) for t, b in blocks if b]
++        cols = [x for _, b in blocks for x in b]
++        M = np.array([[np.nan if g == x else E.get((c, g, x), np.nan) for x in cols] for g in gens])
++        frame = [(i, cols.index(f"real {REAL_OF[ct]}")) for i, ct in enumerate(CTS)]
++        fig, ax = plt.subplots(figsize=(0.62 * len(cols) + 2.6, 4.9), layout="constrained")
++        im = _draw_matrix(ax, fig, M, gens, cols, n_of[c], f"Energy distance of the generated groups, {title[c]}", frame)
++        edge = -0.5
++        for k, (t, b) in enumerate(blocks):
++            if k:
++                ax.axvline(edge, color="white", lw=4)
++            ax.text(edge + len(b) / 2, -0.62, t, ha="center", va="bottom", fontsize=7.6, color=INK, fontweight="bold")
++            edge += len(b)
++        ax.set_title("")
++        ax.text(-0.5, -1.25, f"Energy distance of the generated groups, {title[c]}; the framed cell is the same cell type",
++                ha="left", va="bottom", fontsize=PS.FS_SUPTITLE - 1, color=INK)
++        cb = fig.colorbar(im, ax=ax, shrink=0.8, pad=0.01)
++        cb.set_label("square root of the energy (colour only)", fontsize=PS.FS_LABEL - 2)
++        PS.save(fig, OUT_DIR / f"Figure_5-S1_matrix_selected_{c}.png")
++        PS.save(fig, OUT_DIR / f"Figure_5-S1_matrix_selected_{c}.pdf")
++        plt.close(fig)
++        print(f"-> Figure_5-S1_matrix_selected_{c}")
++        for g in gens:
++            near = sorted(((E[(c, g, x)], x) for x in names if x != g and (c, g, x) in E))[:5]
++            print(f"  {c:3s} {g:20s} nearest: " + ", ".join(f"{x} {e:.2f}" for e, x in near))
++
++
  def main() -> None:
      assert OUT_DIR.is_dir() and not any(OUT_DIR.iterdir()), f"{OUT_DIR} must exist and be empty"
 -    assert not DRAW.exists(), f"{DRAW} exists"
 -    copy_violins()
 -    draw_manuscript_figures()
-     build_s1_energy()
+-    build_s1_energy()
++    (build_s1_matrix if "--matrix" in sys.argv else build_s1_energy)()
  
  
+ if __name__ == "__main__":
