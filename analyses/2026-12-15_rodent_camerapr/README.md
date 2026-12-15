@@ -2,6 +2,12 @@
 
 Один скрипт `scripts/rodent_camerapr.py` (классы) повторяет логику человеческого cameraPR рукописи для крысиных и мышиных исследований. Сделан 2026-12-15.
 
+## Где что лежит
+
+- `scripts/`: весь код, которым считались числа: `rodent_camerapr.py` (cameraPR), `build_gene_sets.py` (библиотеки), `overlap_real_vs_model.py`, `spearman_controls_vs_halves.py`, `build_figures_energy_aec.py` (энергетическая дистанция AEC), `write_lab_record.py` (автозаметка).
+- `aec/`: только то, что готовит данные AEC: таблица спасённых генов (копии готовых скриптов с диффами) и процессы авторов рис. 6-S5.
+- Результаты в git не лежат: `retrain_v2/results/<метка>_rodent_camerapr/` (ссылка `results/последний`); путь и хеши файлов каждого прогона в записи `lab/2_сбор/<метка>_rodent_camerapr.md`.
+
 ## Какой путь считается путём рукописи
 
 Проверено по коду 2026-12-15: `analyses/2026-11-23_manuscript_figures_model300/scripts/build_figures.py` берёт таблицы `human/camerapr/<cond>_limma_sets.csv`; их пишет `run_violins.sh` через `violins_only.py`, а тот вызывает `ablation_rescue_pipeline.py`, `ablation_export_for_limma.py` и `ablation_limma_sets.py` из `c2s-puma-std/grid/tree/retrain_v2/analysis/real_counts_suite_ortho/human_panel_variants/`.
@@ -69,6 +75,8 @@ python3 scripts/rodent_camerapr.py STUDY OUT_DIR --workers 12 [--libs GO_BP,KEGG
 
 - `scripts/overlap_real_vs_model.py RUN_DIR OUT_CSV`: пересечение значимых половин (FDR < 0.05) в ветках `drug` и `real_drug`.
 - `scripts/spearman_controls_vs_halves.py RUN_DIR OUT_DIR`: ρ Спирмена между числом реальных контрольных клеток и числом значимых половин ветки `drug`; p из `scipy.stats.spearmanr` (в Boslaugh формулы значимости для ρ нет).
+- `scripts/build_figures_energy_aec.py RUN_DIR RA.jsonl HO.jsonl AZI.jsonl`: энергетическая дистанция рис. 5-S1 для AEC. Полная копия `analyses/2026-11-23_manuscript_figures_model300/scripts/build_figures.py`, правки в `build_figures_energy_aec_edits.diff` рядом: тип клеток AEC, три крысиные группы, одна строка панелей, в `main()` только 5-S1. Энергия и расстояния считает код рукописи без изменений. Реальных клеток AEC нет в тестовом файле сборки, поэтому их предложения скрипт строит сам из h5ad (функция `real_aec_groups`: экспрессированные гены по log1p CP10k, top K). Сгенерированные клетки: три файла `Rat_<RA|HO|AZI>_results.jsonl` (`results/2026-12-15_aec_ready/inputs/rat300`, 300 на условие, символы как в h5ad). В `RUN_DIR` должна быть пустая папка `figures/`; выход `figures/Figure_5-S1_energy.{csv,png,pdf}`.
+- `scripts/write_lab_record.py`: пишет автозаметку в `lab/2_сбор/` по выходам прогона.
 
 ## AEC: таблица спасённых генов и скрипки
 

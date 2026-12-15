@@ -28,7 +28,6 @@ MODEL_JSONL = [Path(p) for p in sys.argv[2:]]
 OUT_DIR = RUN_DIR / "figures"
 DRAW = RUN_DIR / "work" / "draw"
 VIOLINS = RUN_DIR / "work/violins/runs/newgrid_lr1e-4_ep4_s42/violins"
-TEST_JSONL = RUN_DIR / "aec_real_cells.jsonl"  # aec_energy_prepare.py
 ANALYSIS = BASE / "retrain_v2/analysis"
 TREE_ANALYSIS = BASE / "retrain_v2/c2s-puma-std/grid/tree/retrain_v2/analysis"
 NPZ_MODEL = TREE_ANALYSIS / "reports/rank_expr_model_k2000.npz"
@@ -107,6 +106,23 @@ def draw_manuscript_figures() -> None:
         print(f"-> {dst}")
 
 
+def real_aec_groups():
+    """Measured cells of the AEC panels: the real AEC cells (RA, HO, AZI of rat.ho.azi.integrated.h5ad) as cell sentences,
+    the `gt` that D.energy_groups reads from the test file. AEC is not in the build's test file, so no ready sentences:
+    expressed genes by log1p CP10k, top K, as the OOP cameraPR script (rodent_camerapr.py, same folder) loads the cells."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import rodent_camerapr as RC
+    src = RC.build_study("aec", ["GO_BP"]).source
+    g = {}
+    for cond in ("RA", "HO", "AZI"):
+        g[("Rattus", "AEC", cond)] = []
+        for row in src.real("AEC", cond):
+            nz = np.flatnonzero(row > 0)
+            order = nz[np.argsort(-row[nz], kind="stable")][:K]
+            g[("Rattus", "AEC", cond)].append(dict(gt=[src.genes[i] for i in order], pred=[]))
+    return g
+
+
 def _energy_parts(D, g, gen, keys, sp):
     """Distances R-R', P-R and P-P' between measured cells R and generated cells P, and the energy distance
     2*mean(P-R) - mean(R-R') - mean(P-P'), pooled over the groups in keys (grid/lib/a8_baselines.py construction)."""
@@ -135,7 +151,7 @@ def build_s1_energy() -> None:
     assert int(z["k"]) == K, f"{NPZ_MODEL} is not the K = {K} fit"
     rat_model = rem.fit(BASE / "rat.ho.azi.integrated.h5ad", k=K)
     D.CALIB = {"Rattus": (rat_model.slope, rat_model.intercept), "Homo": (float(z["slope"]), float(z["intercept"]))}
-    g = D.energy_groups(TEST_JSONL)
+    g = real_aec_groups()
     gen = {k: [c["pred"] for c in v] for k, v in g.items()}
     for path in MODEL_JSONL:
         for key, cells in D.energy_groups(path).items():
