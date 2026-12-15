@@ -14,9 +14,9 @@ model jsonl (rat.jsonl, 300 per prompt); per cell type the picture of the measur
 and the reference energies (Figure_5-S1_overlap_<cell type>.png, Figure_5-S1_overlap_energies_<cell type>.csv).
 With --vs-types (and the three AEC jsonl) the script computes the energy between the generated AEC cells and the measured
 cells of every other rat cell type of the h5ad, in the same condition (Figure_5-S1_energy_aec_vs_types.csv / .png).
-With --generated-groups (no jsonl) the script computes the energy between the model's own generated groups, 300 cells per
-prompt of rodent_drugs_full, rat and mouse, gCap / aCap / VEC / pericyte: hyperoxia without treatment and control without
-treatment (Figure_generated_groups_energy_<set>.csv / .png).
+With --generated-groups (no jsonl) the script computes the energy between groups of the model's own generated cells, 300 cells
+per prompt of rodent_drugs_full, rat and mouse, gCap / aCap / VEC / pericyte: hyperoxia without treatment (with the measured
+cells of the same groups beside them) and control without treatment (model only) (Figure_generated_groups_energy_<set>.csv / .png).
 """
 from __future__ import annotations
 
@@ -325,37 +325,55 @@ def build_s1_vs_types() -> None:
     print("-> Figure_5-S1_energy_aec_vs_types")
 
 
-# (label, source, condition) of the prompts in all_rep300_results.jsonl; treatment "none" in all of them
+# (label, source, condition) of the prompts in all_rep300_results.jsonl, treatment "none" in all of them; then the study of
+# rodent_camerapr.py and its condition that hold the measured cells of the same group (None: model only)
 GEN_SETS = {
-    "HO": [("rat HO, P14", "rat", "HO"), ("rat taurine H, P10", "taurine_GSE294892", "H"),
-           ("mouse HMGB1 BPD saline, P14", "HMGB1_GSE181497", "BPD_saline"),
-           ("mouse antibiotics HYP, P8", "antibiotics_GSE276396", "HYP")],
-    "control": [("rat RA, P14", "rat", "RA"), ("rat taurine N, P10", "taurine_GSE294892", "N"),
-                ("mouse HMGB1 control, P14", "HMGB1_GSE181497", "control_saline"),
-                ("mouse antiHH IgG, P6", "antiHH_GSE207061", "IgG"),
-                ("mouse antibiotics NORM, P8", "antibiotics_GSE276396", "NORM"),
-                ("mouse amiloride WT, P0.5", "amiloride_GSE337641", "P0_WT"),
-                ("mouse amiloride WT, P4", "amiloride_GSE337641", "P4_WT")],
+    "HO": [("rat HO, P14", "rat", "HO", "rat_azithromycin", "HO"),
+           ("rat taurine H, P10", "taurine_GSE294892", "H", "rat_taurine", "H"),
+           ("mouse HMGB1 BPD saline, P14", "HMGB1_GSE181497", "BPD_saline", "mouse_HMGB1", "BPD_saline"),
+           ("mouse antibiotics HYP, P8", "antibiotics_GSE276396", "HYP", "mouse_antibiotics", "HYP")],
+    "control": [("rat RA, P14", "rat", "RA", None, None), ("rat taurine N, P10", "taurine_GSE294892", "N", None, None),
+                ("mouse HMGB1 control, P14", "HMGB1_GSE181497", "control_saline", None, None),
+                ("mouse antiHH IgG, P6", "antiHH_GSE207061", "IgG", None, None),
+                ("mouse antibiotics NORM, P8", "antibiotics_GSE276396", "NORM", None, None),
+                ("mouse amiloride WT, P0.5", "amiloride_GSE337641", "P0_WT", None, None),
+                ("mouse amiloride WT, P4", "amiloride_GSE337641", "P4_WT", None, None)],
 }
 CT_ORDER = ("gCap", "aCap", "VEC", "Pericyte")
 
 
 def build_s1_generated_groups() -> None:
-    """Energy distance (the one of build_s1_energy, 2*mean(P-R) - mean(R-R') - mean(P-P')) between the model's own generated
-    groups, one group = the 300 cells of one prompt (cell type x source x condition), without a measured side: how far the
-    output for one prompt lies from the output for another, within the rat, between rat and mouse, between cell types.
+    """Energy distance (the one of build_s1_energy, 2*mean(P-R) - mean(R-R') - mean(P-P')) between the groups of a set: the
+    model's generated groups (300 cells of one prompt: cell type x source x condition) and, where GEN_SETS names a study, the
+    measured cells of the same group (cell sentences as in real_aec_groups): how far the output for one prompt lies from the
+    output for another and from the measured cells, within the rat, between rat and mouse, between cell types.
     The calibration of the rat h5ad is used for every group (one rank-to-expression map for all of them)."""
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import rodent_camerapr as RC
     D = _calibrated_decide()
-    wanted = {(s, c) for sets in GEN_SETS.values() for _, s, c in sets}
+    wanted = {(s, c) for sets in GEN_SETS.values() for _, s, c, *_ in sets}
+    real_sources = {}
+
+    def sentence(row, genes):
+        nz = np.flatnonzero(row > 0)
+        return [genes[i] for i in nz[np.argsort(-row[nz], kind="stable")][:K]]
+
     rep = {}
     for line in open(RC.RegistrySource.REP300):
         r = json.loads(line)
         if r["direction"] == "fwd" and (r["source"], r["condition"]) in wanted:
             rep.setdefault((r["source"], r["condition"], RC.CT_OF[r["cell_type"]]), []).append(r["pred"].strip().split())
     for name, sets in GEN_SETS.items():
-        groups = {f"{label} | {ct}": rep[(s, c, ct)] for label, s, c in sets for ct in CT_ORDER if (s, c, ct) in rep}
+        groups = {f"model {label} | {ct}": rep[(s, c, ct)] for label, s, c, *_ in sets for ct in CT_ORDER if (s, c, ct) in rep}
+        for label, _, _, study, real_cond in sets:
+            if study is None:
+                continue
+            if study not in real_sources:
+                real_sources[study] = RC.build_study(study, ["GO_BP"]).source
+            for ct in CT_ORDER:
+                M0 = real_sources[study].real(ct, real_cond)
+                if M0 is not None and M0.shape[0] >= 5:
+                    groups[f"real {label} | {ct}"] = [sentence(row, real_sources[study].genes) for row in M0]
         names = list(groups)
         n = len(names)
         M, rows = np.full((n, n), np.nan), []
@@ -383,7 +401,7 @@ def build_s1_generated_groups() -> None:
         ax.set_xticks(range(n), names, rotation=90, fontsize=5.5 if n > 12 else 7.5)
         ax.set_yticks(range(n), names, fontsize=5.5 if n > 12 else 7.5)
         fig.colorbar(im, ax=ax, shrink=0.6, label="Energy distance (smaller = closer)")
-        ax.set_title(f"Model-generated groups, 300 cells per prompt ({name}, no treatment): energy distance between prompts",
+        ax.set_title(f"Model-generated (300 cells per prompt) and measured groups ({name}, no treatment): energy distance",
                      fontsize=PS.FS_TITLE - 0.5, color=INK, loc="left")
         PS.save(fig, OUT_DIR / f"Figure_generated_groups_energy_{name}.png")
         PS.save(fig, OUT_DIR / f"Figure_generated_groups_energy_{name}.pdf")
