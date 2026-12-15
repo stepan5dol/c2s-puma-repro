@@ -14,9 +14,13 @@ model jsonl (rat.jsonl, 300 per prompt); per cell type the picture of the measur
 and the reference energies (Figure_5-S1_overlap_<cell type>.png, Figure_5-S1_overlap_energies_<cell type>.csv).
 With --vs-types (and the three AEC jsonl) the script computes the energy between the generated AEC cells and the measured
 cells of every other rat cell type of the h5ad, in the same condition (Figure_5-S1_energy_aec_vs_types.csv / .png).
+With --generated-groups (no jsonl) the script computes the energy between the model's own generated groups, 300 cells per
+prompt of rodent_drugs_full, rat and mouse, gCap / aCap / VEC / pericyte: hyperoxia without treatment and control without
+treatment (Figure_generated_groups_energy_<set>.csv / .png).
 """
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import sys
@@ -32,7 +36,8 @@ BASE = Path("/Users/stepandolzhenko/Documents/AzithroGemma")
 RUN_DIR = Path(sys.argv[1]).resolve()
 TRAINED = "--trained" in sys.argv[2:]
 VS_TYPES = "--vs-types" in sys.argv[2:]
-MODEL_JSONL = [Path(p) for p in sys.argv[2:] if p not in ("--trained", "--vs-types")]
+GEN_GROUPS = "--generated-groups" in sys.argv[2:]
+MODEL_JSONL = [Path(p) for p in sys.argv[2:] if p not in ("--trained", "--vs-types", "--generated-groups")]
 OUT_DIR = RUN_DIR / "figures"
 DRAW = RUN_DIR / "work" / "draw"
 VIOLINS = RUN_DIR / "work/violins/runs/newgrid_lr1e-4_ep4_s42/violins"
@@ -320,6 +325,72 @@ def build_s1_vs_types() -> None:
     print("-> Figure_5-S1_energy_aec_vs_types")
 
 
+# (label, source, condition) of the prompts in all_rep300_results.jsonl; treatment "none" in all of them
+GEN_SETS = {
+    "HO": [("rat HO, P14", "rat", "HO"), ("rat taurine H, P10", "taurine_GSE294892", "H"),
+           ("mouse HMGB1 BPD saline, P14", "HMGB1_GSE181497", "BPD_saline"),
+           ("mouse antibiotics HYP, P8", "antibiotics_GSE276396", "HYP")],
+    "control": [("rat RA, P14", "rat", "RA"), ("rat taurine N, P10", "taurine_GSE294892", "N"),
+                ("mouse HMGB1 control, P14", "HMGB1_GSE181497", "control_saline"),
+                ("mouse antiHH IgG, P6", "antiHH_GSE207061", "IgG"),
+                ("mouse antibiotics NORM, P8", "antibiotics_GSE276396", "NORM"),
+                ("mouse amiloride WT, P0.5", "amiloride_GSE337641", "P0_WT"),
+                ("mouse amiloride WT, P4", "amiloride_GSE337641", "P4_WT")],
+}
+CT_ORDER = ("gCap", "aCap", "VEC", "Pericyte")
+
+
+def build_s1_generated_groups() -> None:
+    """Energy distance (the one of build_s1_energy, 2*mean(P-R) - mean(R-R') - mean(P-P')) between the model's own generated
+    groups, one group = the 300 cells of one prompt (cell type x source x condition), without a measured side: how far the
+    output for one prompt lies from the output for another, within the rat, between rat and mouse, between cell types.
+    The calibration of the rat h5ad is used for every group (one rank-to-expression map for all of them)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import rodent_camerapr as RC
+    D = _calibrated_decide()
+    wanted = {(s, c) for sets in GEN_SETS.values() for _, s, c in sets}
+    rep = {}
+    for line in open(RC.RegistrySource.REP300):
+        r = json.loads(line)
+        if r["direction"] == "fwd" and (r["source"], r["condition"]) in wanted:
+            rep.setdefault((r["source"], r["condition"], RC.CT_OF[r["cell_type"]]), []).append(r["pred"].strip().split())
+    for name, sets in GEN_SETS.items():
+        groups = {f"{label} | {ct}": rep[(s, c, ct)] for label, s, c in sets for ct in CT_ORDER if (s, c, ct) in rep}
+        names = list(groups)
+        n = len(names)
+        M, rows = np.full((n, n), np.nan), []
+        for i in range(n):
+            for j in range(i + 1, n):
+                k = ("Rattus", "pair", name)
+                e = _energy_parts(D, {k: [{"gt": x} for x in groups[names[i]]]}, {k: groups[names[j]]}, [k], "Rattus")[3]
+                M[i, j] = M[j, i] = e
+                rows.append({"set": name, "group_a": names[i], "group_b": names[j], "n_a": len(groups[names[i]]),
+                             "n_b": len(groups[names[j]]), "energy": e})
+        pd.DataFrame(rows).to_csv(OUT_DIR / f"Figure_generated_groups_energy_{name}.csv", index=False)
+        for i, a in enumerate(names):
+            near = sorted((M[i, j], names[j]) for j in range(n) if j != i)[:3]
+            print(f"  [{name}] {a:42s} nearest: " + "; ".join(f"{b} {e:.2f}" for e, b in near))
+
+        PS.apply()
+        size = 0.55 * n + 3.0
+        fig, ax = plt.subplots(figsize=(size, size * 0.92), layout="constrained")
+        im = ax.imshow(M, cmap="viridis")
+        for i in range(n):
+            for j in range(n):
+                if i != j:
+                    ax.text(j, i, f"{M[i, j]:.1f}" if M[i, j] >= 10 else f"{M[i, j]:.2f}", ha="center", va="center",
+                            fontsize=5.2 if n > 12 else 7, color="white" if M[i, j] < np.nanmax(M) * 0.6 else "black")
+        ax.set_xticks(range(n), names, rotation=90, fontsize=5.5 if n > 12 else 7.5)
+        ax.set_yticks(range(n), names, fontsize=5.5 if n > 12 else 7.5)
+        fig.colorbar(im, ax=ax, shrink=0.6, label="Energy distance (smaller = closer)")
+        ax.set_title(f"Model-generated groups, 300 cells per prompt ({name}, no treatment): energy distance between prompts",
+                     fontsize=PS.FS_TITLE - 0.5, color=INK, loc="left")
+        PS.save(fig, OUT_DIR / f"Figure_generated_groups_energy_{name}.png")
+        PS.save(fig, OUT_DIR / f"Figure_generated_groups_energy_{name}.pdf")
+        plt.close(fig)
+        print(f"-> Figure_generated_groups_energy_{name}")
+
+
 def build_s1_energy() -> None:
     D = _calibrated_decide()
     D.CT_MAP["arterial endothelial cell"] = "AEC"
@@ -378,7 +449,8 @@ def build_s1_energy() -> None:
 def main() -> None:
     assert OUT_DIR.is_dir() and not any(OUT_DIR.iterdir()), f"{OUT_DIR} must exist and be empty"
     assert not DRAW.exists(), f"{DRAW} exists"
-    build_s1_trained() if TRAINED else build_s1_vs_types() if VS_TYPES else build_s1_energy()
+    (build_s1_trained() if TRAINED else build_s1_vs_types() if VS_TYPES else
+     build_s1_generated_groups() if GEN_GROUPS else build_s1_energy())
 
 
 if __name__ == "__main__":
