@@ -9,7 +9,7 @@ import pandas as pd
 
 run, out = Path(sys.argv[1]), Path(sys.argv[2])
 rows = []
-for d in sorted(p for p in run.iterdir() if p.is_dir()):
+for d in sorted(p for p in run.iterdir() if p.is_dir() and (p / f"camerapr_{p.name}.csv.gz").exists()):
     s = d.name
     res = pd.read_csv(d / f"camerapr_{s}.csv.gz")
     for ct, g in res[res.arm != "disease"].groupby("cell_type"):
