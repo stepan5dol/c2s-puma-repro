@@ -386,7 +386,8 @@ def build_s1_aec_references() -> None:
         for ct in CT_ORDER:
             e = float(d[(d.comparison == GG) & (d.other == ct)].energy.iloc[0])
             ax.plot(e, ys[("gen", ct)], "o", color="#2a9d6f", ms=5, zorder=3)
-            ax.annotate(f"{e:.2f}", (e, ys[("gen", ct)]), xytext=(5, 0), textcoords="offset points", va="center", fontsize=PS.FS_TICK - 2.5, color=MUTED)
+            ax.annotate(f"{e:.2f}", (e, ys[("gen", ct)]), xytext=(5, 0), textcoords="offset points", va="center", fontsize=PS.FS_TICK - 2.5, color=MUTED,
+                        bbox=dict(fc="white", ec="none", pad=0.6, alpha=0.85))
         for t in order:
             a = float(d[(d.comparison == RR) & (d.other == t)].energy.iloc[0])
             b = float(d[(d.comparison == GR) & (d.other == t)].energy.iloc[0])
@@ -401,8 +402,8 @@ def build_s1_aec_references() -> None:
         ax.set_xlabel("Energy distance", fontsize=PS.FS_LABEL - 0.5)
         ax.tick_params(labelsize=PS.FS_TICK - 1.5, colors=MUTED)
     h = [plt.Line2D([], [], marker="o", ls="", color=col) for col in ("#2a9d6f", PS.GT_COLOR, PS.PRED_COLOR)]
-    fig.legend(h, ["generated AEC vs generated cells of the type", "measured AEC vs measured cells of the type",
-                   "generated AEC vs measured cells of the type"], loc="outside lower center", ncol=3, frameon=False, fontsize=PS.FS_LEGEND - 1)
+    fig.legend(h, ["generated AEC vs the model's generated cells of the type", "measured AEC vs measured cells of the type",
+                   "generated AEC vs measured cells of the type"], loc="outside lower center", ncol=1, frameon=False, fontsize=PS.FS_LEGEND - 1)
     fig.suptitle("How far is generated AEC from measured AEC (dashed line) compared with other cell types", fontsize=PS.FS_SUPTITLE)
     PS.save(fig, OUT_DIR / "Figure_5-S1_aec_references.png")
     PS.save(fig, OUT_DIR / "Figure_5-S1_aec_references.pdf")

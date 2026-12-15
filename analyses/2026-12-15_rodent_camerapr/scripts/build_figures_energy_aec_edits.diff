@@ -1,5 +1,5 @@
 --- c2s-puma-repro/analyses/2026-11-23_manuscript_figures_model300/scripts/build_figures.py	2026-11-24 12:52:34
-+++ c2s-puma-repro/analyses/2026-12-15_rodent_camerapr/scripts/build_figures_energy_aec.py	2026-12-15 13:34:00
++++ c2s-puma-repro/analyses/2026-12-15_rodent_camerapr/scripts/build_figures_energy_aec.py	2026-12-15 13:36:21
 @@ -8,9 +8,22 @@
  of each state (grid/lib/a8_baselines.py construction).
  usage: python3 build_figures.py <run folder> [model jsonl ...]
@@ -69,7 +69,7 @@
  def _energy_parts(D, g, gen, keys, sp):
      """Distances R-R', P-R and P-P' between measured cells R and generated cells P, and the energy distance
      2*mean(P-R) - mean(R-R') - mean(P-P'), pooled over the groups in keys (grid/lib/a8_baselines.py construction)."""
-@@ -128,24 +162,348 @@
+@@ -128,24 +162,349 @@
      return rr, cross, pp, 2 * cross.mean() - rr.mean() - pp.mean()
  
  
@@ -305,7 +305,8 @@
 +        for ct in CT_ORDER:
 +            e = float(d[(d.comparison == GG) & (d.other == ct)].energy.iloc[0])
 +            ax.plot(e, ys[("gen", ct)], "o", color="#2a9d6f", ms=5, zorder=3)
-+            ax.annotate(f"{e:.2f}", (e, ys[("gen", ct)]), xytext=(5, 0), textcoords="offset points", va="center", fontsize=PS.FS_TICK - 2.5, color=MUTED)
++            ax.annotate(f"{e:.2f}", (e, ys[("gen", ct)]), xytext=(5, 0), textcoords="offset points", va="center", fontsize=PS.FS_TICK - 2.5, color=MUTED,
++                        bbox=dict(fc="white", ec="none", pad=0.6, alpha=0.85))
 +        for t in order:
 +            a = float(d[(d.comparison == RR) & (d.other == t)].energy.iloc[0])
 +            b = float(d[(d.comparison == GR) & (d.other == t)].energy.iloc[0])
@@ -320,8 +321,8 @@
 +        ax.set_xlabel("Energy distance", fontsize=PS.FS_LABEL - 0.5)
 +        ax.tick_params(labelsize=PS.FS_TICK - 1.5, colors=MUTED)
 +    h = [plt.Line2D([], [], marker="o", ls="", color=col) for col in ("#2a9d6f", PS.GT_COLOR, PS.PRED_COLOR)]
-+    fig.legend(h, ["generated AEC vs generated cells of the type", "measured AEC vs measured cells of the type",
-+                   "generated AEC vs measured cells of the type"], loc="outside lower center", ncol=3, frameon=False, fontsize=PS.FS_LEGEND - 1)
++    fig.legend(h, ["generated AEC vs the model's generated cells of the type", "measured AEC vs measured cells of the type",
++                   "generated AEC vs measured cells of the type"], loc="outside lower center", ncol=1, frameon=False, fontsize=PS.FS_LEGEND - 1)
 +    fig.suptitle("How far is generated AEC from measured AEC (dashed line) compared with other cell types", fontsize=PS.FS_SUPTITLE)
 +    PS.save(fig, OUT_DIR / "Figure_5-S1_aec_references.png")
 +    PS.save(fig, OUT_DIR / "Figure_5-S1_aec_references.pdf")
@@ -426,7 +427,7 @@
      rows, panels = [], []
      for sp, cond, label in states:
          keys = [(sp, ct, cond) for ct in CTS if len(g.get((sp, ct, cond), [])) >= 5]
-@@ -155,13 +513,13 @@
+@@ -155,13 +514,13 @@
              rows.append({"species": sp, "condition": cond, "state": label, "cell_type": ct_label, "n_cells": n,
                           "n_generated": n_gen, "energy": e, "mean_measured_measured": rr.mean(),
                           "mean_generated_measured": cross.mean(), "mean_generated_generated": pp.mean()})
@@ -442,7 +443,7 @@
      for ax, (label, n, n_gen, rr, cross, pp, e) in zip(axes.ravel(), panels):
          deck_style(ax)
          for arr, color, lab in ((rr, PS.GT_COLOR, "measured – measured"),
-@@ -183,19 +541,19 @@
+@@ -183,19 +542,19 @@
          ax.set_ylabel("Cumulative fraction of pairs", fontsize=PS.FS_LABEL - 0.5)
      h, lab = axes[0, 0].get_legend_handles_labels()
      fig.legend(h, lab, loc="outside lower center", ncol=3, frameon=False, fontsize=PS.FS_LEGEND)
