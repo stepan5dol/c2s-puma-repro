@@ -1,5 +1,5 @@
 --- ../../2026-11-23_manuscript_figures_model300/scripts/build_figures.py	2026-11-24 12:52:34
-+++ build_figures_aec.py	2026-12-15 16:06:15
++++ build_figures_aec.py	2026-12-15 16:09:20
 @@ -1,16 +1,21 @@
  #!/usr/bin/env python3
 -"""Figure 5 and Figures 5-S1 to 5-S8 of the manuscript for newgrid_lr1e-4_ep4_s42.
@@ -371,7 +371,7 @@
 +                ax.axvline(edge, color="white", lw=4)
 +            ax.text(edge + len(b) / 2, -0.62, t, ha="center", va="bottom", fontsize=7.6, color=INK, fontweight="bold")
 +            edge += len(b)
-+        ax.set_title("")
++        ax.set_title("", loc="left")  # _draw_matrix put its title on the left
 +        ax.text(-0.5, -1.25, f"Energy distance of the generated groups, {title[c]}; the framed cell is the same cell type",
 +                ha="left", va="bottom", fontsize=PS.FS_SUPTITLE - 1, color=INK)
 +        cb = fig.colorbar(im, ax=ax, shrink=0.8, pad=0.01)

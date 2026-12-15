@@ -391,7 +391,7 @@ def build_s1_matrix() -> None:
                 ax.axvline(edge, color="white", lw=4)
             ax.text(edge + len(b) / 2, -0.62, t, ha="center", va="bottom", fontsize=7.6, color=INK, fontweight="bold")
             edge += len(b)
-        ax.set_title("")
+        ax.set_title("", loc="left")  # _draw_matrix put its title on the left
         ax.text(-0.5, -1.25, f"Energy distance of the generated groups, {title[c]}; the framed cell is the same cell type",
                 ha="left", va="bottom", fontsize=PS.FS_SUPTITLE - 1, color=INK)
         cb = fig.colorbar(im, ax=ax, shrink=0.8, pad=0.01)
