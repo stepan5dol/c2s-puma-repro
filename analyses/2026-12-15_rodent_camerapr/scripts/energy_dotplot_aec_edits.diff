@@ -1,5 +1,5 @@
 --- results/2026-12-10_energy_dotplot/scripts/energy_dotplot.py	2026-12-10 11:47:48
-+++ c2s-puma-repro/analyses/2026-12-15_rodent_camerapr/scripts/energy_dotplot_aec.py	2026-12-15 11:33:31
++++ c2s-puma-repro/analyses/2026-12-15_rodent_camerapr/scripts/energy_dotplot_aec.py	2026-12-15 11:33:55
 @@ -1,7 +1,10 @@
  """Draft replacement for Figure 5-S1: the energy distances between generated and measured cells as dots, one panel per cell
  type, nine states in rows. Drawn from the table the figure run saved (Figure_5-S1_energy.csv); nothing is recomputed.
@@ -46,7 +46,7 @@
          ax.grid(True, axis="x", color=GRID, lw=0.7)
          ax.set_axisbelow(True)
          for side in ("top", "right", "bottom"):
-@@ -78,35 +83,36 @@
+@@ -78,35 +83,38 @@
      for y, group in heads:
          axes[0].text(-0.015, y, group, transform=axes[0].get_yaxis_transform(), ha="right", va="center", fontsize=8.5,
                       fontweight="bold", color=INK)
@@ -77,7 +77,9 @@
      if rec.exists():
          raise SystemExit(f"{rec} exists")
 -    t = pd.read_csv(csv)
-+    t = pd.concat([pd.read_csv(csv), pd.read_csv(aec_csv)])
++    aec = pd.read_csv(aec_csv)
++    aec["state"] = aec["state"].str.replace("Rat AEC", "Rat")  # build_figures_energy_aec.py names the states "Rat AEC, ..."
++    t = pd.concat([pd.read_csv(csv), aec])
      t = t[t["cell_type"].isin(TYPES)]
      states = [s for _, group in GROUPS for s, _ in group]
 -    assert len(t) == len(TYPES) * len(states) and set(t["state"]) == set(states)

@@ -102,7 +102,9 @@ def main(argv: list[str]) -> None:
     rec = records / f"{STAMP}_energy-точечно-с-AEC.md"
     if rec.exists():
         raise SystemExit(f"{rec} exists")
-    t = pd.concat([pd.read_csv(csv), pd.read_csv(aec_csv)])
+    aec = pd.read_csv(aec_csv)
+    aec["state"] = aec["state"].str.replace("Rat AEC", "Rat")  # build_figures_energy_aec.py names the states "Rat AEC, ..."
+    t = pd.concat([pd.read_csv(csv), aec])
     t = t[t["cell_type"].isin(TYPES)]
     states = [s for _, group in GROUPS for s, _ in group]
     assert len(t) == (len(TYPES) - 1) * len(states) + 3 and set(t["state"]) == set(states)
