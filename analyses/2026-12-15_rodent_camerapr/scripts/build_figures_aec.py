@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Figure 5-S1 (energy distance) for rat arterial endothelial cells (AEC), a type the model was not trained on.
+"""Figure 5-S1 (energy distance) for rat arterial endothelial cells (AEC), a type the model was not trained on, with the
+measured cells kept CONTINUOUS.
 
-Full copy of analyses/2026-11-23_manuscript_figures_model300/scripts/build_figures.py with pointed edits (diff in
-build_figures_aec_edits.diff): the energy code (_energy_parts, the construction of grid/lib/a8_baselines.py and
-decide.energy_groups) is unchanged. Changed: the measured cells (the forward records of the pipeline build
-retrain_prompt_std/builds/rat_aec_eval_upper, all 311 AEC cells, written to <run folder>/work/real_aec_fwd.jsonl by
-write_real_cells), CTS, the three rat states, the panel layout and file names, main().
-usage: python3 build_figures_aec.py <run folder> <generated jsonl ...>
-  run folder     exists, with an empty figures/ inside
-  generated jsonl  the 300 generated cells per state (fwd records, same gene-name case as the build: upper)
+Copy of analyses/2026-11-23_manuscript_figures_model300/scripts/build_figures.py (diff in build_figures_aec_edits.diff).
+The manuscript script turns the measured cells into cell sentences and then into numbers by rank, as it does the
+generated ones. Here only the generated cells are decoded from ranks (rank_expr_model.reconstruct_batch); the measured
+cells are their own expression, log1p CP10k with each cell's top K = 2000 genes (common_real.truncate_topk), the way the
+real cells enter cameraPR (rodent_camerapr.py). Gene domain, distances and the energy formula are those of
+grid/lib/a8_baselines.py.
+Cells: AEC (311 measured, 300 generated per condition) and, for scale, the four trained rat types (measured: test split of
+the rodent_drugs_v1 build; generated: the 2026-12-09 300 per prompt).
+usage: python3 build_figures_aec.py <run folder>      (run folder exists, with an empty figures/ inside)
 """
 from __future__ import annotations
 
@@ -26,12 +28,12 @@ import pandas as pd
 
 BASE = Path("/Users/stepandolzhenko/Documents/AzithroGemma")
 RUN_DIR = Path(sys.argv[1]).resolve()
-MODEL_JSONL = [Path(p) for p in sys.argv[2:]]
 OUT_DIR = RUN_DIR / "figures"
 DRAW = RUN_DIR / "work" / "draw"
 VIOLINS = RUN_DIR / "work/violins/runs/newgrid_lr1e-4_ep4_s42/violins"
-AEC_BUILD = BASE / "retrain_v2/retrain_prompt_std/builds/rat_aec_eval_upper"
-TEST_JSONL = RUN_DIR / "work/real_aec_fwd.jsonl"
+PREPARED_RAT = BASE / ("retrain_v2/results/2026-12-09_rep300_model_compare/prepared/"
+                       "2026-11-19_1543_rodent_drugs_full/rat.jsonl")
+TRAINED_REGISTRY = BASE / "retrain_v2/retrain_prompt_std/builds/rodent_drugs_v1/cell_split_registry.csv"
 ANALYSIS = BASE / "retrain_v2/analysis"
 TREE_ANALYSIS = BASE / "retrain_v2/c2s-puma-std/grid/tree/retrain_v2/analysis"
 NPZ_MODEL = TREE_ANALYSIS / "reports/rank_expr_model_k2000.npz"
@@ -46,7 +48,7 @@ from deck_figures import GRID, INK, MUTED, style as deck_style  # noqa: E402
 
 K = 2000
 CH.K = K
-CTS = ["AEC"]
+CTS = ["AEC", "gCap", "aCap", "Pericyte", "VEC"]
 DRAW_SCRIPTS = ["build_panelC_dotplot.py", "venn_rat_human_model_run4.py", "build_main_figure.py",
                 "deck_figures.py", "ortho.py"]
 ORTHO_DATA = ["ortholog_pairs.tsv", "ortholog_pairs.provenance.json", "hgnc_complete_set.tsv", "genes_rat_rgd.tsv"]
@@ -110,19 +112,14 @@ def draw_manuscript_figures() -> None:
         print(f"-> {dst}")
 
 
-def _energy_parts(D, g, gen, keys, sp):
-    """Distances R-R', P-R and P-P' between measured cells R and generated cells P, and the energy distance
-    2*mean(P-R) - mean(R-R') - mean(P-P'), pooled over the groups in keys (grid/lib/a8_baselines.py construction)."""
-    slope, icpt = D.CALIB[sp]
-    vocab = {}
-    for k in keys:
-        for genes in [c["gt"] for c in g[k]] + gen[k]:
-            for gene in genes:
-                vocab.setdefault(gene, len(vocab))
+def _energy_parts(D, pairs):
+    """Distances R-R', P-R and P-P' and the energy distance 2*mean(P-R) - mean(R-R') - mean(P-P'), pooled over the
+    (R, P) pairs. R: the measured cells as they are, log1p CP10k with each cell's top-K genes
+    (common_real.truncate_topk), the way the real cells enter cameraPR. P: the generated cells decoded from their ranks
+    (rank_expr_model.reconstruct_batch). Both on the gene axis of the rat h5ad. Gene domain, distances and the formula
+    are those of grid/lib/a8_baselines.py; the measured cells are NOT turned into cell sentences."""
     rr, cross, pp = [], [], []
-    for k in keys:
-        R = D.recon([c["gt"] for c in g[k]], vocab, slope, icpt)
-        P = D.recon(gen[k], vocab, slope, icpt)
+    for R, P in pairs:
         dom = D.domain(R, P)
         R, P = R[:, dom], P[:, dom]
         rr.append(D.pdist(R)), cross.append(D.cdist(P, R).ravel()), pp.append(D.pdist(P))
@@ -130,52 +127,52 @@ def _energy_parts(D, g, gen, keys, sp):
     return rr, cross, pp, 2 * cross.mean() - rr.mean() - pp.mean()
 
 
-def write_real_cells() -> None:
-    """The measured cells: every forward record (train, valid, test) of the pipeline build, chosen through the build's
-    example registry as the ready 2026-12-09 script does for the trained types; gt = the build's cell sentence."""
-    reg = pd.read_csv(AEC_BUILD / "sft_example_registry.csv")
-    reg = reg[reg.direction == "fwd"]
-    n = 0
-    with open(TEST_JSONL, "w") as o:
-        for split in ("train", "valid", "test"):
-            lines = (AEC_BUILD / "sft_dataset_bidir" / f"{split}.jsonl").read_text().splitlines()
-            for r in reg[reg.split == split].itertuples():
-                rec = json.loads(lines[r.line_idx])
-                assert rec["prompt"].startswith("Create a ranked list of genes"), (split, r.line_idx)
-                o.write(json.dumps({"idx": n, "direction": "fwd", "prompt": rec["prompt"],
-                                    "gt": rec["completion"], "pred": ""}) + "\n")
-                n += 1
-    assert n == len(pd.read_csv(AEC_BUILD / "cell_split_registry.csv")), n
-    print(f"measured AEC cells: {n} -> {TEST_JSONL}")
+def measured_and_generated(D, rat_model):
+    """(cell type, condition) -> (R, P) for AEC and the four trained rat types.
+    AEC: the source of the AEC cameraPR (rodent_camerapr.build_study("aec")): all 311 measured cells, the 300 generations
+    per condition of inputs/rat300. Trained types: the measured cells of the test split of the rodent_drugs_v1 build (as
+    the manuscript's energy takes held-out cells) and the 300 generations of rodent_drugs_full that the 2026-12-09 energy
+    run used (prepared/.../rat.jsonl)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import rodent_camerapr as RC
+    src = RC.build_study("aec", ["GO_BP"]).source
+    assert list(rat_model.gene_names) == list(src.genes), "decoder and cells are not on the same gene axis"
+    top = RC.CR.truncate_topk
+    out = {("AEC", c): (top(src.real("AEC", c)), src.generated("AEC", c)) for c in ("RA", "HO", "AZI")}
+    reg = pd.read_csv(TRAINED_REGISTRY, usecols=["barcode", "source", "split"])
+    test = src.a.obs_names.isin(set(reg.loc[(reg.source == "rat") & (reg.split == "test"), "barcode"]))
+    X = src.a.layers["counts"]
+    cond = src.a.obs["orig.ident"].astype(str).values
+    ct = src.a.obs["cell_type_lab_fine"].astype(str).values
+    gen = D.energy_groups(PREPARED_RAT)
+    for label, raw in (("gCap", "gCAP"), ("aCap", "aCAP"), ("Pericyte", "Peri"), ("VEC", "VEC")):
+        for c in ("RA", "HO", "AZI"):
+            rows = np.where((ct == raw) & (cond == c) & test)[0]
+            P = rem.reconstruct_batch([x["pred"] for x in gen[("Rattus", label, c)]], rat_model, K)
+            out[(label, c)] = (top(RC.log1p_cpm(X[rows])), P)
+    return out
 
 
 def build_s1_energy() -> None:
     sys.path.insert(0, str(GRID_LIB))
     import decide as D
-    D.CT_MAP["arterial endothelial cell"] = "AEC"   # the build's prompt line; not in the manuscript's map
-    z = np.load(NPZ_MODEL, allow_pickle=True)
-    assert int(z["k"]) == K, f"{NPZ_MODEL} is not the K = {K} fit"
     rat_model = rem.fit(BASE / "rat.ho.azi.integrated.h5ad", k=K)
-    D.CALIB = {"Rattus": (rat_model.slope, rat_model.intercept), "Homo": (float(z["slope"]), float(z["intercept"]))}
-    g = D.energy_groups(TEST_JSONL)
-    gen = {k: [c["pred"] for c in v] for k, v in g.items()}
-    for path in MODEL_JSONL:
-        for key, cells in D.energy_groups(path).items():
-            gen[key] = [c["pred"] for c in cells]
+    pairs = measured_and_generated(D, rat_model)
     states = [("Rattus", "RA", "Rat, room air"), ("Rattus", "HO", "Rat, hyperoxia"),
               ("Rattus", "AZI", "Rat, hyperoxia + azithromycin")]
     rows, panels = [], []
     for sp, cond, label in states:
-        keys = [(sp, ct, cond) for ct in CTS if len(g.get((sp, ct, cond), [])) >= 5]
-        for ct_label, ks in [(k[1], [k]) for k in keys] + [("pooled", keys)]:
-            rr, cross, pp, e = _energy_parts(D, g, gen, ks, sp)
-            n, n_gen = sum(len(g[k]) for k in ks), sum(len(gen[k]) for k in ks)
+        trained = [ct for ct in CTS if ct != "AEC"]
+        for ct_label, cts in [(ct, [ct]) for ct in CTS] + [("pooled trained types", trained)]:
+            ps = [pairs[(ct, cond)] for ct in cts]
+            rr, cross, pp, e = _energy_parts(D, ps)
+            n, n_gen = sum(len(R) for R, _ in ps), sum(len(P) for _, P in ps)
             rows.append({"species": sp, "condition": cond, "state": label, "cell_type": ct_label, "n_cells": n,
                          "n_generated": n_gen, "energy": e, "mean_measured_measured": rr.mean(),
                          "mean_generated_measured": cross.mean(), "mean_generated_generated": pp.mean()})
             if ct_label == "AEC":
                 panels.append((label, n, n_gen, rr, cross, pp, e))
-            print(f"  {sp} {label:34s} {ct_label:8s} n={n:4d} generated={n_gen:4d} energy={e:.3f}")
+            print(f"  {sp} {label:34s} {ct_label:22s} n={n:4d} generated={n_gen:4d} energy={e:.3f}")
     pd.DataFrame(rows).to_csv(OUT_DIR / "Figure_5-S1_energy_AEC.csv", index=False)
 
     PS.apply()
@@ -210,8 +207,6 @@ def build_s1_energy() -> None:
 
 def main() -> None:
     assert OUT_DIR.is_dir() and not any(OUT_DIR.iterdir()), f"{OUT_DIR} must exist and be empty"
-    (RUN_DIR / "work").mkdir(exist_ok=True)
-    write_real_cells()
     build_s1_energy()
 
 
