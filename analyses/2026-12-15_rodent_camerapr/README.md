@@ -85,15 +85,16 @@ python3 scripts/rodent_camerapr.py STUDY OUT_DIR --workers 12 [--libs GO_BP,KEGG
 - `make_xlsx_from_findmarkers.py`: `AEC rescue gene.xlsx` в колонках таблиц авторов (у авторов листа для AEC нет).
 - `make_inputs.py`, `run_violins.sh`: вход и запуск готовых скрипок рукописи (`rat_panel_variants/build_all_panel_variants.py`) для AEC; `tree_edits.diff` — правки копии дерева `c2s-puma-std/grid/tree`.
 
-## AEC: энергетическая дистанция (рис. 5-S1)
+## AEC: энергетическая дистанция (рис. 5-S1), реальные клетки непрерывные
 
-`scripts/build_figures_aec.py` — полная копия рукописного `analyses/2026-11-23_manuscript_figures_model300/scripts/build_figures.py`; дифф к нему `scripts/build_figures_aec_edits.diff`. Формула и построение (`_energy_parts`, `grid/lib/a8_baselines.py`, `decide.energy_groups`) не менялись. Заменено:
+`scripts/build_figures_aec.py` — копия рукописного `analyses/2026-11-23_manuscript_figures_model300/scripts/build_figures.py`; дифф к нему `scripts/build_figures_aec_edits.diff`. Формула и фильтр генов те же (`grid/lib/a8_baselines.py`, `decide.py`). Отличие от рукописного скрипта одно, принципиальное:
 
-- **Реальные клетки.** Все 311 клеток AEC из готовой сборки `retrain_prompt_std/builds/rat_aec_eval_upper`: прямые записи `sft_dataset_bidir/{train,valid,test}.jsonl`, выбранные по `sft_example_registry.csv` (`gt` = предложение клетки, собранное самим конвейером). Так же готовый скрипт 09.12 выбирает реальные клетки обученных типов; в нём они берутся из `test_t10.jsonl` вывода инференса, а у AEC такого файла с реальными предложениями нет (инференс по `inference.jsonl` без ответа).
-- **Сгенерированные клетки.** 300 на условие из `results/2026-12-15_aec_ready/inputs/infer/test_t10.jsonl` (гены в верхнем регистре, как в сборке).
-- **Остальное.** Тип клеток AEC (`D.CT_MAP`), три крысиных состояния, панели 1×3, имена файлов `Figure_5-S1_energy_AEC.*`.
+- **Рукописный способ:** реальная клетка превращается в клеточное предложение и по рангам в числа (так же, как сгенерированная); настоящая экспрессия реальной клетки не используется. Так описано в легенде рис. S1 `Supplement.docx`.
+- **Здесь:** реальные клетки как есть, log1p CP10k, у каждой клетки top-K = 2000 генов (`common_real.truncate_topk`), как реальные клетки входят в cameraPR (`rodent_camerapr.py`). Из рангов декодируются только сгенерированные (`rank_expr_model.reconstruct_batch`, калибровка `rem.fit` по крысиному h5ad).
+- **Клетки.** AEC: 311 реальных, 300 сгенерированных на условие (`results/2026-12-15_aec_ready/inputs/rat300`), источник тот же, что у cameraPR по AEC (`build_study("aec")`). Для масштаба четыре обученных типа крысы: реальные из тестовой части сборки `rodent_drugs_v1`, сгенерированные те же, что считались 09.12.
+- Числа этого способа не сравнимы с рисунком 5-S1 рукописи и с таблицей 09.12: они посчитаны рангами для обеих сторон.
 
-Числа обученных типов для сравнения берутся из таблицы 09.12 того же кода: `results/2026-12-09_rep300_model_compare/manuscript_figures/2026-11-19_1543_rodent_drugs_full/figures/Figure_5-S1_energy.csv`. Прежние расчёты энергии (15.12) стёрты: предложения реальных клеток в них собирались моим кодом, а не конвейером.
+`scripts/make_std_rat_all_types.py` — стандартный файл крысы со всеми 22 типами через готовый конвертер (`std_inputs/rat_all_types`, сборка `retrain_prompt_std/builds/rat_all_types_upper`). В расчёте энергии не используется.
 
 ## Что не проверено / ограничения
 
