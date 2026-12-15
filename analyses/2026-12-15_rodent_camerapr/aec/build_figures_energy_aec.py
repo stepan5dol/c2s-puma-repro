@@ -157,7 +157,7 @@ def build_s1_energy() -> None:
     pd.DataFrame(rows).to_csv(OUT_DIR / "Figure_5-S1_energy.csv", index=False)
 
     PS.apply()
-    fig, axes = plt.subplots(1, 3, figsize=(PS.FIG_W, 3.2), layout="constrained", sharey=True)
+    fig, axes = plt.subplots(1, 3, figsize=(PS.FIG_W, 3.2), layout="constrained", sharey=True, squeeze=False)
     for ax, (label, n, n_gen, rr, cross, pp, e) in zip(axes.ravel(), panels):
         deck_style(ax)
         for arr, color, lab in ((rr, PS.GT_COLOR, "measured – measured"),
