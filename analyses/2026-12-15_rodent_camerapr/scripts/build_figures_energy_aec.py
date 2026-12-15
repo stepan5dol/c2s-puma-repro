@@ -143,6 +143,77 @@ def _energy_parts(D, g, gen, keys, sp):
     return rr, cross, pp, 2 * cross.mean() - rr.mean() - pp.mean()
 
 
+def build_s1_overlap(D, g, gen) -> None:
+    """Measured and generated AEC cells in one space, and reference energies. PCA (SVD) of the reconstructed expression
+    vectors behind the energy distance (D.recon, genes of the domain), the six groups on one basis; one panel per condition:
+    scatter of PC1-PC2 and the PC1 distributions. The reference energies say how large 4 is: measured groups against each
+    other, generated groups against each other, a split of the measured RA cells in two halves (even / odd cells)."""
+    slope, icpt = D.CALIB["Rattus"]
+    conds = ("RA", "HO", "AZI")
+    real = {c: [x["gt"] for x in g[("Rattus", "AEC", c)]] for c in conds}
+    model = {c: gen[("Rattus", "AEC", c)] for c in conds}
+    vocab = {}
+    for lists in list(real.values()) + list(model.values()):
+        for genes in lists:
+            for gene in genes:
+                vocab.setdefault(gene, len(vocab))
+
+    def energy(a, b):
+        k = ("Rattus", "AEC", "pair")
+        return _energy_parts(D, {k: [{"gt": s} for s in a]}, {k: b}, [k], "Rattus")[3]
+
+    rows = [{"comparison": f"measured {a} vs measured {b}", "energy": energy(real[a], real[b])}
+            for a, b in (("RA", "HO"), ("RA", "AZI"), ("HO", "AZI"))]
+    rows += [{"comparison": f"generated {a} vs generated {b}", "energy": energy(model[a], model[b])}
+             for a, b in (("RA", "HO"), ("RA", "AZI"), ("HO", "AZI"))]
+    rows += [{"comparison": f"generated {c} vs measured {c}", "energy": energy(real[c], model[c])} for c in conds]
+    rows += [{"comparison": "measured RA, even vs odd cells", "energy": energy(real["RA"][0::2], real["RA"][1::2])}]
+    pd.DataFrame(rows).to_csv(OUT_DIR / "Figure_5-S1_overlap_energies.csv", index=False)
+    for r in rows:
+        print(f"  {r['comparison']:36s} energy={r['energy']:.3f}")
+
+    mats = {(s, c): D.recon(lists[c], vocab, slope, icpt) for s, lists in (("real", real), ("model", model)) for c in conds}
+    dom = D.domain(np.vstack([mats[("real", c)] for c in conds]), np.vstack([mats[("model", c)] for c in conds]))
+    keys = list(mats)
+    X = np.vstack([mats[k][:, dom] for k in keys])
+    Xc = X - X.mean(0)
+    _, S, Vt = np.linalg.svd(Xc, full_matrices=False)
+    pcs, var = Xc @ Vt[:2].T, S[:2] ** 2 / (S ** 2).sum()
+    at, coords = 0, {}
+    for k in keys:
+        coords[k] = pcs[at:at + len(mats[k])]
+        at += len(mats[k])
+
+    PS.apply()
+    fig, axes = plt.subplots(2, 3, figsize=(PS.FIG_W, 6.0), layout="constrained")
+    lim = [(pcs[:, i].min(), pcs[:, i].max()) for i in (0, 1)]
+    bins = np.linspace(lim[0][0], lim[0][1], 41)
+    for j, c in enumerate(conds):
+        a, b = axes[0, j], axes[1, j]
+        for ax in (a, b):
+            deck_style(ax)
+            ax.grid(True, color=GRID, lw=0.6)
+            ax.tick_params(labelsize=PS.FS_TICK - 1.5, colors=MUTED)
+        a.scatter(*coords[("model", c)].T, s=7, alpha=0.35, color=PS.PRED_COLOR, linewidths=0, label=f"generated ({len(model[c])})")
+        a.scatter(*coords[("real", c)].T, s=16, alpha=0.85, color=PS.GT_COLOR, linewidths=0, label=f"measured ({len(real[c])})")
+        e = [r["energy"] for r in rows if r["comparison"] == f"generated {c} vs measured {c}"][0]
+        a.set_title(f"AEC, {c}\nenergy = {e:.2f}", fontsize=PS.FS_TITLE - 0.5, color=INK, loc="left")
+        a.set_xlim(*lim[0]), a.set_ylim(*lim[1])
+        a.set_xlabel(f"PC1 ({100 * var[0]:.0f}% of variance)", fontsize=PS.FS_LABEL - 0.5)
+        a.set_ylabel(f"PC2 ({100 * var[1]:.0f}%)", fontsize=PS.FS_LABEL - 0.5)
+        for s, color in (("model", PS.PRED_COLOR), ("real", PS.GT_COLOR)):
+            b.hist(coords[(s, c)][:, 0], bins=bins, density=True, histtype="step", lw=1.8, color=color)
+        b.set_xlim(*lim[0])
+        b.set_xlabel("PC1", fontsize=PS.FS_LABEL - 0.5)
+        b.set_ylabel("Density", fontsize=PS.FS_LABEL - 0.5)
+    axes[0, 0].legend(frameon=False, fontsize=PS.FS_LEGEND - 1, loc="best")
+    fig.suptitle("Arterial endothelial cells: measured and generated cells on one PCA basis", fontsize=PS.FS_SUPTITLE)
+    PS.save(fig, OUT_DIR / "Figure_5-S1_overlap_AEC.png")
+    PS.save(fig, OUT_DIR / "Figure_5-S1_overlap_AEC.pdf")
+    plt.close(fig)
+    print("-> Figure_5-S1_overlap_AEC")
+
+
 def build_s1_energy() -> None:
     sys.path.insert(0, str(GRID_LIB))
     import decide as D
@@ -200,6 +271,7 @@ def build_s1_energy() -> None:
     PS.save(fig, OUT_DIR / "Figure_5-S1_energy.pdf")
     plt.close(fig)
     print("-> Figure_5-S1_energy")
+    build_s1_overlap(D, g, gen)
 
 
 def main() -> None:
