@@ -23,7 +23,9 @@ model's generated gCap / aCap / VEC / pericyte, same condition (Figure_5-S1_aec_
 With --matrix (and the three AEC jsonl) the script computes, for each condition, the energy between ALL pairs of groups: the measured
 cells of the 22 cell types of the rat h5ad, the generated AEC and the generated gCap / aCap / VEC / pericyte (300 cells each). It draws one
 heatmap per condition, groups ordered by average-linkage clustering of the square root of the energy in hyperoxia
-(Figure_5-S1_matrix_<condition>.png, long table Figure_5-S1_matrix.csv).
+(Figure_5-S1_matrix_<condition>.png, long table Figure_5-S1_matrix.csv). With --heldout the measured cells of the four trained types
+(gCAP, aCAP, VEC, Peri) are only those of the test split of the training build (cell_split_registry.csv); without it all h5ad cells of
+these types are used, about 85% of which the model was trained on.
 """
 from __future__ import annotations
 
@@ -48,7 +50,9 @@ VS_TYPES = "--vs-types" in sys.argv[2:]
 GEN_GROUPS = "--generated-groups" in sys.argv[2:]
 AEC_REFS = "--aec-references" in sys.argv[2:]
 MATRIX = "--matrix" in sys.argv[2:]
-MODEL_JSONL = [Path(p) for p in sys.argv[2:] if p not in ("--trained", "--vs-types", "--generated-groups", "--aec-references", "--matrix")]
+HELDOUT = "--heldout" in sys.argv[2:]
+MODEL_JSONL = [Path(p) for p in sys.argv[2:] if p not in ("--trained", "--vs-types", "--generated-groups", "--aec-references", "--matrix", "--heldout")]
+SPLIT_REGISTRY = BASE / "retrain_v2/retrain_prompt_std/builds/rodent_drugs_v1/cell_split_registry.csv"
 OUT_DIR = RUN_DIR / "figures"
 DRAW = RUN_DIR / "work" / "draw"
 VIOLINS = RUN_DIR / "work/violins/runs/newgrid_lr1e-4_ep4_s42/violins"
@@ -266,19 +270,26 @@ def build_s1_trained() -> None:
         build_s1_overlap(D, g, gen, ct, f"Rat {ct}, held-out test cells", f"_{ct}")
 
 
-def real_groups_all_types():
+def real_groups_all_types(test_only=()):
     """Measured cells of every cell type of the rat h5ad (cell_type_lab_fine) in RA, HO and AZI as cell sentences, built as
-    real_aec_groups builds the AEC ones (one group at a time: the dense matrices of all types would not fit in memory)."""
+    real_aec_groups builds the AEC ones (one group at a time: the dense matrices of all types would not fit in memory).
+    For the types in test_only only the cells of the test split of the training build are kept."""
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import rodent_camerapr as RC
     src = RC.build_study("aec", ["GO_BP"]).source
     X, obs = src.a.layers["counts"], src.a.obs
     cond, ct = obs["orig.ident"].astype(str).values, obs["cell_type_lab_fine"].astype(str).values
     g = {}
+    if test_only:
+        reg = pd.read_csv(SPLIT_REGISTRY, usecols=["barcode", "source", "split"], low_memory=False)
+        test_bc = set(reg.loc[(reg.source == "rat") & (reg.split == "test"), "barcode"])
     for label in sorted(set(ct)):
         for c in ("RA", "HO", "AZI"):
             g[("Rattus", label, c)] = []
-            for row in RC.log1p_cpm(X[np.where((ct == label) & (cond == c))[0]]):
+            idx = np.where((ct == label) & (cond == c))[0]
+            if label in test_only:
+                idx = idx[pd.Index(src.a.obs_names[idx]).isin(test_bc)]
+            for row in RC.log1p_cpm(X[idx]):
                 nz = np.flatnonzero(row > 0)
                 order = nz[np.argsort(-row[nz], kind="stable")][:K]
                 g[("Rattus", label, c)].append(dict(gt=[src.genes[i] for i in order], pred=[]))
@@ -445,7 +456,7 @@ def build_s1_matrix() -> None:
     def U(sentence):
         return [up.get(s) or up.setdefault(s, s.upper()) for s in sentence]
 
-    real = real_groups_all_types()
+    real = real_groups_all_types(("gCAP", "aCAP", "VEC", "Peri") if HELDOUT else ())
     for k in list(real):
         real[k] = [U(x["gt"]) for x in real[k]]
     gen = {}
@@ -513,7 +524,8 @@ def build_s1_matrix() -> None:
         ax.tick_params(length=0)
         cb = fig.colorbar(im, ax=ax, shrink=0.55, pad=0.01)
         cb.set_label("square root of the energy distance (colour only; the numbers in the cells are the energy)", fontsize=PS.FS_LABEL - 2)
-        ax.set_title(f"Energy distance between all groups, {title[c]}; generated groups in purple", fontsize=PS.FS_SUPTITLE - 1, color=INK, loc="left")
+        ax.set_title(f"Energy distance between all groups, {title[c]}; generated groups in purple"
+                     + ("; real gCAP, aCAP, VEC, Peri: test cells only" if HELDOUT else ""), fontsize=PS.FS_SUPTITLE - 1, color=INK, loc="left")
         PS.save(fig, OUT_DIR / f"Figure_5-S1_matrix_{c}.png")
         PS.save(fig, OUT_DIR / f"Figure_5-S1_matrix_{c}.pdf")
         plt.close(fig)

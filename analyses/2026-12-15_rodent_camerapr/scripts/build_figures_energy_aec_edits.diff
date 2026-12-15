@@ -1,6 +1,6 @@
 --- c2s-puma-repro/analyses/2026-11-23_manuscript_figures_model300/scripts/build_figures.py	2026-11-24 12:52:34
-+++ c2s-puma-repro/analyses/2026-12-15_rodent_camerapr/scripts/build_figures_energy_aec.py	2026-12-15 13:41:26
-@@ -8,9 +8,28 @@
++++ c2s-puma-repro/analyses/2026-12-15_rodent_camerapr/scripts/build_figures_energy_aec.py	2026-12-15 13:48:46
+@@ -8,9 +8,30 @@
  of each state (grid/lib/a8_baselines.py construction).
  usage: python3 build_figures.py <run folder> [model jsonl ...]
    model jsonl  generated cells per state for 5-S1, replacing the test file's for the states they hold
@@ -19,7 +19,9 @@
 +With --matrix (and the three AEC jsonl) the script computes, for each condition, the energy between ALL pairs of groups: the measured
 +cells of the 22 cell types of the rat h5ad, the generated AEC and the generated gCap / aCap / VEC / pericyte (300 cells each). It draws one
 +heatmap per condition, groups ordered by average-linkage clustering of the square root of the energy in hyperoxia
-+(Figure_5-S1_matrix_<condition>.png, long table Figure_5-S1_matrix.csv).
++(Figure_5-S1_matrix_<condition>.png, long table Figure_5-S1_matrix.csv). With --heldout the measured cells of the four trained types
++(gCAP, aCAP, VEC, Peri) are only those of the test split of the training build (cell_split_registry.csv); without it all h5ad cells of
++these types are used, about 85% of which the model was trained on.
  """
  from __future__ import annotations
  
@@ -29,7 +31,7 @@
  import shutil
  import subprocess
  import sys
-@@ -24,7 +43,12 @@
+@@ -24,7 +45,14 @@
  
  BASE = Path("/Users/stepandolzhenko/Documents/AzithroGemma")
  RUN_DIR = Path(sys.argv[1]).resolve()
@@ -39,11 +41,13 @@
 +GEN_GROUPS = "--generated-groups" in sys.argv[2:]
 +AEC_REFS = "--aec-references" in sys.argv[2:]
 +MATRIX = "--matrix" in sys.argv[2:]
-+MODEL_JSONL = [Path(p) for p in sys.argv[2:] if p not in ("--trained", "--vs-types", "--generated-groups", "--aec-references", "--matrix")]
++HELDOUT = "--heldout" in sys.argv[2:]
++MODEL_JSONL = [Path(p) for p in sys.argv[2:] if p not in ("--trained", "--vs-types", "--generated-groups", "--aec-references", "--matrix", "--heldout")]
++SPLIT_REGISTRY = BASE / "retrain_v2/retrain_prompt_std/builds/rodent_drugs_v1/cell_split_registry.csv"
  OUT_DIR = RUN_DIR / "figures"
  DRAW = RUN_DIR / "work" / "draw"
  VIOLINS = RUN_DIR / "work/violins/runs/newgrid_lr1e-4_ep4_s42/violins"
-@@ -44,7 +68,7 @@
+@@ -44,7 +72,7 @@
  
  K = 2000
  CH.K = K
@@ -52,7 +56,7 @@
  DRAW_SCRIPTS = ["build_panelC_dotplot.py", "venn_rat_human_model_run4.py", "build_main_figure.py",
                  "deck_figures.py", "ortho.py"]
  ORTHO_DATA = ["ortholog_pairs.tsv", "ortholog_pairs.provenance.json", "hgnc_complete_set.tsv", "genes_rat_rgd.tsv"]
-@@ -108,6 +132,23 @@
+@@ -108,6 +136,23 @@
          print(f"-> {dst}")
  
  
@@ -76,7 +80,7 @@
  def _energy_parts(D, g, gen, keys, sp):
      """Distances R-R', P-R and P-P' between measured cells R and generated cells P, and the energy distance
      2*mean(P-R) - mean(R-R') - mean(P-P'), pooled over the groups in keys (grid/lib/a8_baselines.py construction)."""
-@@ -128,24 +169,456 @@
+@@ -128,24 +173,464 @@
      return rr, cross, pp, 2 * cross.mean() - rr.mean() - pp.mean()
  
  
@@ -179,19 +183,26 @@
 +        build_s1_overlap(D, g, gen, ct, f"Rat {ct}, held-out test cells", f"_{ct}")
 +
 +
-+def real_groups_all_types():
++def real_groups_all_types(test_only=()):
 +    """Measured cells of every cell type of the rat h5ad (cell_type_lab_fine) in RA, HO and AZI as cell sentences, built as
-+    real_aec_groups builds the AEC ones (one group at a time: the dense matrices of all types would not fit in memory)."""
++    real_aec_groups builds the AEC ones (one group at a time: the dense matrices of all types would not fit in memory).
++    For the types in test_only only the cells of the test split of the training build are kept."""
 +    sys.path.insert(0, str(Path(__file__).resolve().parent))
 +    import rodent_camerapr as RC
 +    src = RC.build_study("aec", ["GO_BP"]).source
 +    X, obs = src.a.layers["counts"], src.a.obs
 +    cond, ct = obs["orig.ident"].astype(str).values, obs["cell_type_lab_fine"].astype(str).values
 +    g = {}
++    if test_only:
++        reg = pd.read_csv(SPLIT_REGISTRY, usecols=["barcode", "source", "split"], low_memory=False)
++        test_bc = set(reg.loc[(reg.source == "rat") & (reg.split == "test"), "barcode"])
 +    for label in sorted(set(ct)):
 +        for c in ("RA", "HO", "AZI"):
 +            g[("Rattus", label, c)] = []
-+            for row in RC.log1p_cpm(X[np.where((ct == label) & (cond == c))[0]]):
++            idx = np.where((ct == label) & (cond == c))[0]
++            if label in test_only:
++                idx = idx[pd.Index(src.a.obs_names[idx]).isin(test_bc)]
++            for row in RC.log1p_cpm(X[idx]):
 +                nz = np.flatnonzero(row > 0)
 +                order = nz[np.argsort(-row[nz], kind="stable")][:K]
 +                g[("Rattus", label, c)].append(dict(gt=[src.genes[i] for i in order], pred=[]))
@@ -364,7 +375,7 @@
 +    def U(sentence):
 +        return [up.get(s) or up.setdefault(s, s.upper()) for s in sentence]
 +
-+    real = real_groups_all_types()
++    real = real_groups_all_types(("gCAP", "aCAP", "VEC", "Peri") if HELDOUT else ())
 +    for k in list(real):
 +        real[k] = [U(x["gt"]) for x in real[k]]
 +    gen = {}
@@ -432,7 +443,8 @@
 +        ax.tick_params(length=0)
 +        cb = fig.colorbar(im, ax=ax, shrink=0.55, pad=0.01)
 +        cb.set_label("square root of the energy distance (colour only; the numbers in the cells are the energy)", fontsize=PS.FS_LABEL - 2)
-+        ax.set_title(f"Energy distance between all groups, {title[c]}; generated groups in purple", fontsize=PS.FS_SUPTITLE - 1, color=INK, loc="left")
++        ax.set_title(f"Energy distance between all groups, {title[c]}; generated groups in purple"
++                     + ("; real gCAP, aCAP, VEC, Peri: test cells only" if HELDOUT else ""), fontsize=PS.FS_SUPTITLE - 1, color=INK, loc="left")
 +        PS.save(fig, OUT_DIR / f"Figure_5-S1_matrix_{c}.png")
 +        PS.save(fig, OUT_DIR / f"Figure_5-S1_matrix_{c}.pdf")
 +        plt.close(fig)
@@ -541,7 +553,7 @@
      rows, panels = [], []
      for sp, cond, label in states:
          keys = [(sp, ct, cond) for ct in CTS if len(g.get((sp, ct, cond), [])) >= 5]
-@@ -155,13 +628,13 @@
+@@ -155,13 +640,13 @@
              rows.append({"species": sp, "condition": cond, "state": label, "cell_type": ct_label, "n_cells": n,
                           "n_generated": n_gen, "energy": e, "mean_measured_measured": rr.mean(),
                           "mean_generated_measured": cross.mean(), "mean_generated_generated": pp.mean()})
@@ -557,7 +569,7 @@
      for ax, (label, n, n_gen, rr, cross, pp, e) in zip(axes.ravel(), panels):
          deck_style(ax)
          for arr, color, lab in ((rr, PS.GT_COLOR, "measured – measured"),
-@@ -183,19 +656,19 @@
+@@ -183,19 +668,19 @@
          ax.set_ylabel("Cumulative fraction of pairs", fontsize=PS.FS_LABEL - 0.5)
      h, lab = axes[0, 0].get_legend_handles_labels()
      fig.legend(h, lab, loc="outside lower center", ncol=3, frameon=False, fontsize=PS.FS_LEGEND)
