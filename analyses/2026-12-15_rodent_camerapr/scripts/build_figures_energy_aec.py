@@ -12,6 +12,8 @@ With --trained among the arguments the script does not do AEC but the rat cell t
 way: the measured cells are the held-out test cells (gt of TEST_JSONL, as in the manuscript's 5-S1), the generated ones the
 model jsonl (rat.jsonl, 300 per prompt); per cell type the picture of the measured and generated cells on one PCA basis
 and the reference energies (Figure_5-S1_overlap_<cell type>.png, Figure_5-S1_overlap_energies_<cell type>.csv).
+With --vs-types (and the three AEC jsonl) the script computes the energy between the generated AEC cells and the measured
+cells of every other rat cell type of the h5ad, in the same condition (Figure_5-S1_energy_aec_vs_types.csv / .png).
 """
 from __future__ import annotations
 
@@ -29,7 +31,8 @@ import pandas as pd
 BASE = Path("/Users/stepandolzhenko/Documents/AzithroGemma")
 RUN_DIR = Path(sys.argv[1]).resolve()
 TRAINED = "--trained" in sys.argv[2:]
-MODEL_JSONL = [Path(p) for p in sys.argv[2:] if p != "--trained"]
+VS_TYPES = "--vs-types" in sys.argv[2:]
+MODEL_JSONL = [Path(p) for p in sys.argv[2:] if p not in ("--trained", "--vs-types")]
 OUT_DIR = RUN_DIR / "figures"
 DRAW = RUN_DIR / "work" / "draw"
 VIOLINS = RUN_DIR / "work/violins/runs/newgrid_lr1e-4_ep4_s42/violins"
@@ -247,6 +250,76 @@ def build_s1_trained() -> None:
         build_s1_overlap(D, g, gen, ct, f"Rat {ct}, held-out test cells", f"_{ct}")
 
 
+def real_groups_all_types():
+    """Measured cells of every cell type of the rat h5ad (cell_type_lab_fine) in RA, HO and AZI as cell sentences, built as
+    real_aec_groups builds the AEC ones (one group at a time: the dense matrices of all types would not fit in memory)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import rodent_camerapr as RC
+    src = RC.build_study("aec", ["GO_BP"]).source
+    X, obs = src.a.layers["counts"], src.a.obs
+    cond, ct = obs["orig.ident"].astype(str).values, obs["cell_type_lab_fine"].astype(str).values
+    g = {}
+    for label in sorted(set(ct)):
+        for c in ("RA", "HO", "AZI"):
+            g[("Rattus", label, c)] = []
+            for row in RC.log1p_cpm(X[np.where((ct == label) & (cond == c))[0]]):
+                nz = np.flatnonzero(row > 0)
+                order = nz[np.argsort(-row[nz], kind="stable")][:K]
+                g[("Rattus", label, c)].append(dict(gt=[src.genes[i] for i in order], pred=[]))
+    return g
+
+
+def build_s1_vs_types() -> None:
+    """Generated AEC cells against the measured cells of each rat cell type of the h5ad, same condition: the energy distance
+    of build_s1_energy (2*mean(P-R) - mean(R-R') - mean(P-P')) with R the measured cells of that type; the row AEC is the
+    energy of the AEC panels."""
+    D = _calibrated_decide()
+    D.CT_MAP["arterial endothelial cell"] = "AEC"
+    g = real_groups_all_types()
+    gen = {}
+    for path in MODEL_JSONL:
+        for key, cells in D.energy_groups(path).items():
+            gen[key] = [c["pred"] for c in cells]
+    rows = []
+    for c in ("RA", "HO", "AZI"):
+        P = gen[("Rattus", "AEC", c)]
+        for label in sorted({k[1] for k in g}):
+            R, k = g[("Rattus", label, c)], ("Rattus", "pair", c)
+            e = _energy_parts(D, {k: R}, {k: P}, [k], "Rattus")[3]
+            rows.append({"condition": c, "real_cell_type": label, "n_real": len(R), "n_generated": len(P), "energy": e})
+            print(f"  generated AEC {c:3s} vs measured {label:9s} n={len(R):5d} generated={len(P)} energy={e:.3f}")
+    df = pd.DataFrame(rows)
+    df.to_csv(OUT_DIR / "Figure_5-S1_energy_aec_vs_types.csv", index=False)
+
+    PS.apply()
+    order = df.groupby("real_cell_type").energy.mean().sort_values().index.tolist()
+    fig, axes = plt.subplots(1, 3, figsize=(PS.FIG_W, 5.2), layout="constrained", sharex=True, sharey=True, squeeze=False)
+    for ax, c in zip(axes.ravel(), ("RA", "HO", "AZI")):
+        deck_style(ax)
+        d = df[df.condition == c].set_index("real_cell_type")
+        for y, label in enumerate(order):
+            e, n = float(d.loc[label, "energy"]), int(d.loc[label, "n_real"])
+            color = "#7a4fc4" if label == "AEC" else PS.GT_COLOR
+            ax.plot([0, e], [y, y], color=color, lw=1.4, solid_capstyle="butt")
+            ax.plot(e, y, "o", color=color, ms=5, zorder=3)
+            ax.annotate(f"{e:.2f}  n={n}", (e, y), xytext=(5, 0), textcoords="offset points", va="center",
+                        fontsize=PS.FS_TICK - 2.5, color=MUTED)
+        ax.set_yticks(range(len(order)), order)
+        ax.set_title({"RA": "room air", "HO": "hyperoxia", "AZI": "hyperoxia + azithromycin"}[c], fontsize=PS.FS_TITLE - 0.5,
+                     color=INK, loc="left")
+        ax.set_xlim(0, df.energy.max() * 1.35)
+        ax.invert_yaxis()
+        ax.grid(True, axis="x", color=GRID, lw=0.6)
+        ax.set_xlabel("Energy distance", fontsize=PS.FS_LABEL - 0.5)
+        ax.tick_params(labelsize=PS.FS_TICK - 1.5, colors=MUTED)
+    fig.suptitle("Generated AEC cells against the measured cells of each rat cell type (same condition)",
+                 fontsize=PS.FS_SUPTITLE)
+    PS.save(fig, OUT_DIR / "Figure_5-S1_energy_aec_vs_types.png")
+    PS.save(fig, OUT_DIR / "Figure_5-S1_energy_aec_vs_types.pdf")
+    plt.close(fig)
+    print("-> Figure_5-S1_energy_aec_vs_types")
+
+
 def build_s1_energy() -> None:
     D = _calibrated_decide()
     D.CT_MAP["arterial endothelial cell"] = "AEC"
@@ -305,7 +378,7 @@ def build_s1_energy() -> None:
 def main() -> None:
     assert OUT_DIR.is_dir() and not any(OUT_DIR.iterdir()), f"{OUT_DIR} must exist and be empty"
     assert not DRAW.exists(), f"{DRAW} exists"
-    build_s1_trained() if TRAINED else build_s1_energy()
+    build_s1_trained() if TRAINED else build_s1_vs_types() if VS_TYPES else build_s1_energy()
 
 
 if __name__ == "__main__":

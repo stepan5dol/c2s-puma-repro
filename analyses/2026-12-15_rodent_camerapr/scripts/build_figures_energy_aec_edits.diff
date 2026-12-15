@@ -1,6 +1,6 @@
 --- c2s-puma-repro/analyses/2026-11-23_manuscript_figures_model300/scripts/build_figures.py	2026-11-24 12:52:34
-+++ c2s-puma-repro/analyses/2026-12-15_rodent_camerapr/scripts/build_figures_energy_aec.py	2026-12-15 12:09:54
-@@ -8,6 +8,10 @@
++++ c2s-puma-repro/analyses/2026-12-15_rodent_camerapr/scripts/build_figures_energy_aec.py	2026-12-15 12:13:42
+@@ -8,6 +8,12 @@
  of each state (grid/lib/a8_baselines.py construction).
  usage: python3 build_figures.py <run folder> [model jsonl ...]
    model jsonl  generated cells per state for 5-S1, replacing the test file's for the states they hold
@@ -8,20 +8,23 @@
 +way: the measured cells are the held-out test cells (gt of TEST_JSONL, as in the manuscript's 5-S1), the generated ones the
 +model jsonl (rat.jsonl, 300 per prompt); per cell type the picture of the measured and generated cells on one PCA basis
 +and the reference energies (Figure_5-S1_overlap_<cell type>.png, Figure_5-S1_overlap_energies_<cell type>.csv).
++With --vs-types (and the three AEC jsonl) the script computes the energy between the generated AEC cells and the measured
++cells of every other rat cell type of the h5ad, in the same condition (Figure_5-S1_energy_aec_vs_types.csv / .png).
  """
  from __future__ import annotations
  
-@@ -24,7 +28,8 @@
+@@ -24,7 +30,9 @@
  
  BASE = Path("/Users/stepandolzhenko/Documents/AzithroGemma")
  RUN_DIR = Path(sys.argv[1]).resolve()
 -MODEL_JSONL = [Path(p) for p in sys.argv[2:]]
 +TRAINED = "--trained" in sys.argv[2:]
-+MODEL_JSONL = [Path(p) for p in sys.argv[2:] if p != "--trained"]
++VS_TYPES = "--vs-types" in sys.argv[2:]
++MODEL_JSONL = [Path(p) for p in sys.argv[2:] if p not in ("--trained", "--vs-types")]
  OUT_DIR = RUN_DIR / "figures"
  DRAW = RUN_DIR / "work" / "draw"
  VIOLINS = RUN_DIR / "work/violins/runs/newgrid_lr1e-4_ep4_s42/violins"
-@@ -44,7 +49,7 @@
+@@ -44,7 +52,7 @@
  
  K = 2000
  CH.K = K
@@ -30,7 +33,7 @@
  DRAW_SCRIPTS = ["build_panelC_dotplot.py", "venn_rat_human_model_run4.py", "build_main_figure.py",
                  "deck_figures.py", "ortho.py"]
  ORTHO_DATA = ["ortholog_pairs.tsv", "ortholog_pairs.provenance.json", "hgnc_complete_set.tsv", "genes_rat_rgd.tsv"]
-@@ -108,6 +113,23 @@
+@@ -108,6 +116,23 @@
          print(f"-> {dst}")
  
  
@@ -54,7 +57,7 @@
  def _energy_parts(D, g, gen, keys, sp):
      """Distances R-R', P-R and P-P' between measured cells R and generated cells P, and the energy distance
      2*mean(P-R) - mean(R-R') - mean(P-P'), pooled over the groups in keys (grid/lib/a8_baselines.py construction)."""
-@@ -128,24 +150,113 @@
+@@ -128,24 +153,183 @@
      return rr, cross, pp, 2 * cross.mean() - rr.mean() - pp.mean()
  
  
@@ -157,11 +160,33 @@
 +        build_s1_overlap(D, g, gen, ct, f"Rat {ct}, held-out test cells", f"_{ct}")
 +
 +
-+def build_s1_energy() -> None:
++def real_groups_all_types():
++    """Measured cells of every cell type of the rat h5ad (cell_type_lab_fine) in RA, HO and AZI as cell sentences, built as
++    real_aec_groups builds the AEC ones (one group at a time: the dense matrices of all types would not fit in memory)."""
++    sys.path.insert(0, str(Path(__file__).resolve().parent))
++    import rodent_camerapr as RC
++    src = RC.build_study("aec", ["GO_BP"]).source
++    X, obs = src.a.layers["counts"], src.a.obs
++    cond, ct = obs["orig.ident"].astype(str).values, obs["cell_type_lab_fine"].astype(str).values
++    g = {}
++    for label in sorted(set(ct)):
++        for c in ("RA", "HO", "AZI"):
++            g[("Rattus", label, c)] = []
++            for row in RC.log1p_cpm(X[np.where((ct == label) & (cond == c))[0]]):
++                nz = np.flatnonzero(row > 0)
++                order = nz[np.argsort(-row[nz], kind="stable")][:K]
++                g[("Rattus", label, c)].append(dict(gt=[src.genes[i] for i in order], pred=[]))
++    return g
++
++
++def build_s1_vs_types() -> None:
++    """Generated AEC cells against the measured cells of each rat cell type of the h5ad, same condition: the energy distance
++    of build_s1_energy (2*mean(P-R) - mean(R-R') - mean(P-P')) with R the measured cells of that type; the row AEC is the
++    energy of the AEC panels."""
 +    D = _calibrated_decide()
 +    D.CT_MAP["arterial endothelial cell"] = "AEC"
-+    g = real_aec_groups()
-+    gen = {k: [c["pred"] for c in v] for k, v in g.items()}
++    g = real_groups_all_types()
++    gen = {}
 +    for path in MODEL_JSONL:
 +        for key, cells in D.energy_groups(path).items():
              gen[key] = [c["pred"] for c in cells]
@@ -171,12 +196,60 @@
 -              ("Homo", "Term20d", "Human, term-born day 20"),
 -              ("Homo", "Acute", "Human, acute preterm injury wk 26"),
 -              ("Homo", "BPD", "Human, BPD 7 months"), ("Homo", "BPD-PH", "Human, BPD-PH 7 months")]
++    rows = []
++    for c in ("RA", "HO", "AZI"):
++        P = gen[("Rattus", "AEC", c)]
++        for label in sorted({k[1] for k in g}):
++            R, k = g[("Rattus", label, c)], ("Rattus", "pair", c)
++            e = _energy_parts(D, {k: R}, {k: P}, [k], "Rattus")[3]
++            rows.append({"condition": c, "real_cell_type": label, "n_real": len(R), "n_generated": len(P), "energy": e})
++            print(f"  generated AEC {c:3s} vs measured {label:9s} n={len(R):5d} generated={len(P)} energy={e:.3f}")
++    df = pd.DataFrame(rows)
++    df.to_csv(OUT_DIR / "Figure_5-S1_energy_aec_vs_types.csv", index=False)
++
++    PS.apply()
++    order = df.groupby("real_cell_type").energy.mean().sort_values().index.tolist()
++    fig, axes = plt.subplots(1, 3, figsize=(PS.FIG_W, 5.2), layout="constrained", sharex=True, sharey=True, squeeze=False)
++    for ax, c in zip(axes.ravel(), ("RA", "HO", "AZI")):
++        deck_style(ax)
++        d = df[df.condition == c].set_index("real_cell_type")
++        for y, label in enumerate(order):
++            e, n = float(d.loc[label, "energy"]), int(d.loc[label, "n_real"])
++            color = "#7a4fc4" if label == "AEC" else PS.GT_COLOR
++            ax.plot([0, e], [y, y], color=color, lw=1.4, solid_capstyle="butt")
++            ax.plot(e, y, "o", color=color, ms=5, zorder=3)
++            ax.annotate(f"{e:.2f}  n={n}", (e, y), xytext=(5, 0), textcoords="offset points", va="center",
++                        fontsize=PS.FS_TICK - 2.5, color=MUTED)
++        ax.set_yticks(range(len(order)), order)
++        ax.set_title({"RA": "room air", "HO": "hyperoxia", "AZI": "hyperoxia + azithromycin"}[c], fontsize=PS.FS_TITLE - 0.5,
++                     color=INK, loc="left")
++        ax.set_xlim(0, df.energy.max() * 1.35)
++        ax.invert_yaxis()
++        ax.grid(True, axis="x", color=GRID, lw=0.6)
++        ax.set_xlabel("Energy distance", fontsize=PS.FS_LABEL - 0.5)
++        ax.tick_params(labelsize=PS.FS_TICK - 1.5, colors=MUTED)
++    fig.suptitle("Generated AEC cells against the measured cells of each rat cell type (same condition)",
++                 fontsize=PS.FS_SUPTITLE)
++    PS.save(fig, OUT_DIR / "Figure_5-S1_energy_aec_vs_types.png")
++    PS.save(fig, OUT_DIR / "Figure_5-S1_energy_aec_vs_types.pdf")
++    plt.close(fig)
++    print("-> Figure_5-S1_energy_aec_vs_types")
++
++
++def build_s1_energy() -> None:
++    D = _calibrated_decide()
++    D.CT_MAP["arterial endothelial cell"] = "AEC"
++    g = real_aec_groups()
++    gen = {k: [c["pred"] for c in v] for k, v in g.items()}
++    for path in MODEL_JSONL:
++        for key, cells in D.energy_groups(path).items():
++            gen[key] = [c["pred"] for c in cells]
 +    states = [("Rattus", "RA", "Rat AEC, room air"), ("Rattus", "HO", "Rat AEC, hyperoxia"),
 +              ("Rattus", "AZI", "Rat AEC, hyperoxia + azithromycin")]
      rows, panels = [], []
      for sp, cond, label in states:
          keys = [(sp, ct, cond) for ct in CTS if len(g.get((sp, ct, cond), [])) >= 5]
-@@ -155,13 +266,13 @@
+@@ -155,13 +339,13 @@
              rows.append({"species": sp, "condition": cond, "state": label, "cell_type": ct_label, "n_cells": n,
                           "n_generated": n_gen, "energy": e, "mean_measured_measured": rr.mean(),
                           "mean_generated_measured": cross.mean(), "mean_generated_generated": pp.mean()})
@@ -192,7 +265,7 @@
      for ax, (label, n, n_gen, rr, cross, pp, e) in zip(axes.ravel(), panels):
          deck_style(ax)
          for arr, color, lab in ((rr, PS.GT_COLOR, "measured – measured"),
-@@ -183,19 +294,18 @@
+@@ -183,19 +367,18 @@
          ax.set_ylabel("Cumulative fraction of pairs", fontsize=PS.FS_LABEL - 0.5)
      h, lab = axes[0, 0].get_legend_handles_labels()
      fig.legend(h, lab, loc="outside lower center", ncol=3, frameon=False, fontsize=PS.FS_LEGEND)
@@ -211,7 +284,7 @@
 -    copy_violins()
 -    draw_manuscript_figures()
 -    build_s1_energy()
-+    build_s1_trained() if TRAINED else build_s1_energy()
++    build_s1_trained() if TRAINED else build_s1_vs_types() if VS_TYPES else build_s1_energy()
  
  
  if __name__ == "__main__":
