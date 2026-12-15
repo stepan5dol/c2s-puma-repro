@@ -1,0 +1,20 @@
+--- /Users/stepandolzhenko/Documents/AzithroGemma/retrain_v2/results/2026-11-30_azi_authors_repro/scripts/rescue_port.py	2026-12-01 10:34:40
++++ scripts/rescue_port.py	2026-12-15 08:43:58
+@@ -40,7 +40,7 @@
+ (data / "cell_types_config.json").symlink_to(RV2 / "scripts/cell_types_config.json")
+ root = td / "root"
+ LIB = RV2 / "c2s-puma-std/grid/lib"
+-subprocess.run([sys.executable, str(LIB / "prepare_root.py"), str(RV2 / "c2s-puma-std/grid/tree"), str(data), str(root)],
++subprocess.run([sys.executable, str(LIB / "prepare_root.py"), str(RV2 / "results/2026-12-15_aec_ready/tree"), str(data), str(root)],
+                check=True)
+ A = root / "retrain_v2/analysis"
+ for p in (A, A / "real_counts_suite_ortho", A / "real_counts_suite_ortho/human_panel_variants"):
+@@ -51,7 +51,7 @@
+ import ablation_rescue_pipeline as ARP  # noqa: E402
+ sys.argv = argv
+ 
+-CTS = {"gCap": "gCAP", "aCap": "aCAP", "Pericyte": "Peri", "VEC": "VEC"}  # C.CT_ORDER -> cell_type_lab_fine
++CTS = {"AEC": "AEC"}  # C.CT_ORDER -> cell_type_lab_fine
+ 
+ 
+ def log1p_cpm(X):  # as drug_violins.py

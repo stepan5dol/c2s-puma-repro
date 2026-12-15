@@ -1,0 +1,11 @@
+--- /Users/stepandolzhenko/Documents/AzithroGemma/retrain_v2/results/2026-11-30_azi_authors_repro/scripts/findmarkers_rescue.R	2026-11-30 11:01:04
++++ scripts/findmarkers_rescue.R	2026-12-15 09:01:38
+@@ -17,7 +17,7 @@
+ if (norm == "RNA") so <- NormalizeData(so, verbose = FALSE)
+ if (norm == "none") so <- SetAssayData(so, layer = "data", new.data = X)
+ Idents(so) <- "orig.ident"
+-for (ct in c("gCAP", "aCAP", "VEC", "Peri")) {
++for (ct in c("AEC")) {
+   s <- subset(so, subset = cell_type_lab_fine == ct)
+   if (norm == "SCT") s <- SCTransform(s, verbose = FALSE)
+   for (arm in c("HO", "AZI")) {

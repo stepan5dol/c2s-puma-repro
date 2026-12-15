@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+"""Instrument readings of the rodent cameraPR work (2026-12-15) -> lab/2_сбор/<метка>_rodent_camerapr.md.
+Numbers are read from the output files; nothing is concluded. Does not touch lab/1_ход.md, 3_черновики, 4_эффекты.md,
+ГДЕ-Я.md. The section "Наблюдения автора" is left empty for the author.
+usage: write_lab_record.py"""
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pandas as pd
+
+sys.path.insert(0, str(Path.home() / ".claude/skills/journals"))
+import env_snapshot  # noqa: E402
+
+AZ = Path("/Users/stepandolzhenko/Documents/AzithroGemma")
+RV2 = AZ / "retrain_v2"
+REPO = RV2 / "c2s-puma-repro"
+ANA = REPO / "analyses/2026-12-15_rodent_camerapr"
+OOP = RV2 / "results/2026-12-15_rodent_camerapr_oop"
+AEC = RV2 / "results/2026-12-15_aec_ready"
+RUN = OOP / "out/all_libs_rep300"
+LAB2 = REPO / "lab/2_сбор"
+STUDIES = ["aec", "mouse_amiloride_P0", "mouse_HMGB1", "mouse_antibiotics", "rat_taurine", "rat_azithromycin"]
+REP300 = RV2 / ("results/2026-12-09_rep300_model_compare/inputs/2026-11-19_1543_rodent_drugs_full/"
+                "inference_bfloat16_rep/all_rep300_results.jsonl")
+AEC_GEN = RV2 / "results/2026-12-14_1540_aec_rep300_mlx/out/aec_rep300_results.jsonl"
+
+NOW = dt.datetime.now()
+STAMP = NOW.strftime("%Y-%m-%d_%H%M")
+LAB_MD = LAB2 / f"{STAMP}_rodent_camerapr.md"
+assert not LAB_MD.exists(), f"Refusing to overwrite {LAB_MD}"
+
+
+def sdir(s: str) -> Path:
+    return RUN / s
+
+
+def sha256(p: Path) -> str:
+    h = hashlib.sha256()
+    with p.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 22), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def size(n: int) -> str:
+    for u in ("B", "KB", "MB", "GB"):
+        if n < 1024 or u == "GB":
+            return f"{n} B" if u == "B" else f"{n:.1f} {u}"
+        n /= 1024
+    return f"{n} B"
+
+
+def git(*a: str) -> str:
+    return subprocess.check_output(["git", "-C", str(REPO), *a], text=True).strip()
+
+
+def md_table(df: pd.DataFrame) -> str:
+    df = df.copy()
+    for c in df.columns:
+        if pd.api.types.is_float_dtype(df[c]):
+            df[c] = df[c].map(lambda v: "" if pd.isna(v) else f"{v:.4g}")
+    cols = list(df.columns)
+    rows = ["| " + " | ".join(map(str, cols)) + " |", "| " + " | ".join("---" for _ in cols) + " |"]
+    rows += ["| " + " | ".join(str(r[c]) for c in cols) + " |" for _, r in df.iterrows()]
+    return "\n".join(rows)
+
+
+def mtime(p: Path) -> str:
+    return dt.datetime.fromtimestamp(p.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
+
+
+# 1. environment and code state
+env_md = env_snapshot.as_markdown(env_snapshot.snapshot(OOP, root=REPO))
+head, head_date = git("rev-parse", "HEAD"), git("show", "-s", "--format=%cI", "HEAD")
+dirty = [l for l in git("status", "--porcelain").splitlines()]
+committed = ANA / "scripts/rodent_camerapr.py"
+
+# 2. parameters and libraries
+run0 = json.loads((sdir("aec") / "run_aec.json").read_text())
+params = {k: run0[k] for k in ("K", "MIN_PCT", "HALF_LOGFC", "MIN_SET", "MIN_SET_HALF", "FIXED_RHO", "MIN_DRUG_CELLS")}
+lib_rows = []
+for sp in ("rat", "mouse"):
+    for f in sorted((OOP / "gene_sets" / sp).glob("*.json")):
+        lib_rows.append({"вид": sp, "библиотека": f.stem, "термов": len(json.loads(f.read_text()))})
+lib_df = pd.DataFrame(lib_rows)
+
+# 3-5. cells, arms, libraries
+cells = pd.concat([pd.read_csv(sdir(s) / f"cells_{s}.csv").assign(study=s) for s in STUDIES])
+summ = pd.concat([pd.read_csv(sdir(s) / f"summary_{s}.csv").assign(study=s) for s in STUDIES])
+summ = summ[["study", "cell_type", "arm", "genes", "terms", "ref_cells", "test_cells", "fdr05", "min_fdr",
+             "toward_ctrl", "away_ctrl"]]
+bylib = pd.read_csv(sdir("aec") / "summary_by_library_aec.csv")
+
+# 6. overlap model vs real
+ov = pd.read_csv(OOP / "out/overlap_real_vs_model_rep300.csv")
+ov_all, ov_lib = ov[ov.library == "ALL"].drop(columns="library"), ov[ov.library != "ALL"]
+
+# 7. authors' processes 6-S5
+ap_dir = OOP / "out/authors_processes_AEC_oop"
+ap_sum = pd.read_csv(ap_dir / "summary_aec.csv")
+ap = pd.read_csv(ap_dir / "camerapr_aec.csv.gz")
+ap["term"] = ap.term.str.replace("Authors_6S5__", "", regex=False)
+ap = ap[["arm", "term", "n_genes", "camerapr_direction", "camerapr_p", "camerapr_fdr"]].sort_values(["arm", "camerapr_fdr"])
+
+# 8. violins
+vio = pd.concat([pd.read_csv(f).assign(report=f.stem.replace("report_rat_delta_", "").replace("_all_rescued", ""))
+                 for f in sorted((AEC / "out/violins/reports").glob("report_*.csv"))])
+vio = vio[vio.cell_type == "AEC"][["report", "arm", "gate", "n_genes_down", "n_genes_up", "n_real", "n_model", "median_real_down",
+                                   "median_real_up", "median_model_down", "median_model_up", "p_real_down",
+                                   "p_real_up", "p_model_down", "p_model_up"]]
+
+# 9. Spearman
+sp_dir = OOP / "out/controls_vs_halves"
+sp_res, sp_tab = pd.read_csv(sp_dir / "controls_vs_halves_spearman.csv"), pd.read_csv(sp_dir / "controls_vs_halves_table.csv")
+
+# 10. generations
+gen_rows = []
+for label, p in (("rodent_drugs_full, 300 на промпт (все грызуны и человек)", REP300), ("AEC, RA/HO/AZI по 300", AEC_GEN)):
+    n, prompts, fin = 0, set(), {}
+    for line in open(p):
+        r = json.loads(line)
+        n += 1
+        prompts.add(r["prompt"])
+        fin[r["finish_reason"]] = fin.get(r["finish_reason"], 0) + 1
+    gen_rows.append({"что": label, "файл": str(p.relative_to(AZ)), "размер": size(p.stat().st_size), "записей": n,
+                     "разных промптов": len(prompts), "finish_reason": json.dumps(fin), "sha256": sha256(p)})
+gen_df = pd.DataFrame(gen_rows)
+
+# 11. code of the runs vs committed code
+ch = sha256(committed)
+code_rows = [{"исследование": s, "результат записан": mtime(sdir(s) / f"run_{s}.json"),
+              "sha256 скрипта в run_*.json": json.loads((sdir(s) / f"run_{s}.json").read_text())["script_sha256"][:12],
+              "совпадает с rodent_camerapr.py в git": json.loads((sdir(s) / f"run_{s}.json").read_text())["script_sha256"] == ch}
+             for s in STUDIES]
+trim = OOP / "out/check_trim/camerapr_mouse_antibiotics.csv.gz"
+tj = json.loads((OOP / "out/check_trim/run_mouse_antibiotics.json").read_text())
+code_rows.append({"исследование": "mouse_antibiotics, контрольный прогон out/check_trim",
+                  "результат записан": mtime(OOP / "out/check_trim/run_mouse_antibiotics.json"),
+                  "sha256 скрипта в run_*.json": tj["script_sha256"][:12],
+                  "совпадает с rodent_camerapr.py в git": tj["script_sha256"] == ch})
+code_df = pd.DataFrame(code_rows)
+trim_md = "нет файла"
+if trim.exists():
+    a = pd.read_csv(trim)
+    b = pd.read_csv(RUN / "mouse_antibiotics/camerapr_mouse_antibiotics.csv.gz")
+    m = a.merge(b, on=["cell_type", "arm", "term"], suffixes=("_a", "_b"))
+    trim_md = (f"строк {len(a)} и {len(b)}, сопоставлено {len(m)}, max|Δp| {(m.camerapr_p_a - m.camerapr_p_b).abs().max():.3g}, "
+               f"max|ΔFDR| {(m.camerapr_fdr_a - m.camerapr_fdr_b).abs().max():.3g}, "
+               f"направление различается в {int((m.camerapr_direction_a != m.camerapr_direction_b).sum())} строках")
+
+# 12. inventory
+inv = [("скрипт", p) for p in sorted(ANA.rglob("*")) if p.is_file() and "__pycache__" not in p.parts and p.name != ".gitignore"]
+inv += [("данные", RV2 / "rat.ho.azi.integrated.h5ad")]
+inv += [("данные", RV2 / "foxf1_datasets/_std" / f"{n}.h5ad")
+        for n in ("amiloride_GSE337641", "HMGB1_GSE181497", "antibiotics_GSE276396", "taurine_GSE294892")]
+inv += [("генерации", REP300), ("генерации", AEC_GEN)]
+inv += [("набор генов", f) for f in sorted((OOP / "gene_sets").rglob("*.json"))]
+for s in STUDIES:
+    inv += [("выход", f) for f in sorted(sdir(s).glob("*")) if f.is_file()]
+inv += [("выход", f) for f in [OOP / "out/overlap_real_vs_model_rep300.csv", ap_dir / "camerapr_aec.csv.gz",
+                                ap_dir / "summary_aec.csv", *sorted(sp_dir.glob("*.csv")),
+                                *sorted((AEC / "out/violins/reports").glob("*.csv")), OOP / "env.json"] if f.exists()]
+inv_df = pd.DataFrame([{"тип": k, "файл": str(p.relative_to(AZ)), "размер": size(p.stat().st_size), "sha256": sha256(p)}
+                       for k, p in inv])
+
+text = f"""---
+дата: {NOW.strftime("%Y-%m-%d %H:%M")}
+метка: {STAMP}
+теги: [rodent_camerapr, camerapr, aec, mouse, rat, rodent_drugs_full, rep300]
+статус: completed
+---
+
+# Показания: cameraPR по крысам и мышам по пути рукописи (`rodent_camerapr.py`)
+
+## Среда и состояние кода
+
+{env_md}
+- `c2s-puma-repro` HEAD: `{head}`, дата коммита `{head_date}`
+- изменённые до этой записи файлы дерева (не из этой работы): {", ".join(f"`{l}`" for l in dirty) if dirty else "нет"}
+- прогоны выполнены из копий скриптов в `retrain_v2/results/2026-12-15_rodent_camerapr_oop/scripts/` и `.../2026-12-15_aec_ready/scripts/`; в git скрипты зафиксированы коммитом выше
+- папки прогонов: `results/2026-12-15_rodent_camerapr_oop/`, `results/2026-12-15_aec_ready/`
+- описание метода: `analyses/2026-12-15_rodent_camerapr/README.md`
+
+## Параметры и библиотеки
+
+Параметры из `run_aec.json`: `{json.dumps(params)}`.
+
+{md_table(lib_df)}
+
+## Клетки по исследованиям
+
+{md_table(cells[["study", "cell_type", "real control", "real disease", "generated drug"]])}
+
+## Ветки cameraPR (`FDR < 0.05`)
+
+`disease`: контроль → реальная болезнь, целые термы. `drug`: реальная болезнь → клетки модели с препаратом, половины. `real_drug`: реальная болезнь → реальные клетки с препаратом, половины. `ref_cells` / `test_cells`: число клеток эталона и теста.
+
+{md_table(summ)}
+
+### AEC по библиотекам
+
+{md_table(bylib)}
+
+## Пересечение значимых половин: модель (`drug`) и реальные (`real_drug`)
+
+Общие = один терм значим в обеих ветках; `same_direction` = то же направление.
+
+{md_table(ov_all)}
+
+По библиотекам:
+
+{md_table(ov_lib)}
+
+## AEC: процессы авторов рис. 6-S5 как библиотека `Authors_6S5` (27 генов, перепечатано с фото)
+
+{md_table(ap_sum)}
+
+{md_table(ap)}
+
+## AEC: скрипки рукописи (готовый `build_all_panel_variants.py`, спасённые гены 260 вниз / 189 вверх)
+
+{md_table(vio)}
+
+## ρ Спирмена: число реальных контрольных клеток и число значимых половин ветки `drug`
+
+{md_table(sp_res)}
+
+{md_table(sp_tab)}
+
+## Генерации модели
+
+{md_table(gen_df)}
+
+## Код прогонов против кода в git
+
+sha256 `rodent_camerapr.py` в git: `{ch[:12]}`.
+
+{md_table(code_df)}
+
+Сверка контрольного прогона `mouse_antibiotics` (`out/check_trim`) с прогоном в `all_libs_rep300` по ключам `cell_type`, `arm`, `term`: {trim_md}.
+
+## Реестр файлов и sha256
+
+{md_table(inv_df)}
+
+## Наблюдения автора
+
+<!-- Заполняется только автором -->
+"""
+LAB_MD.write_text(text, encoding="utf-8")
+print("WROTE", LAB_MD)

@@ -1,0 +1,12 @@
+--- /Users/stepandolzhenko/Documents/AzithroGemma/retrain_v2/results/2026-11-30_azi_authors_repro/scripts/compare_rescue.py	2026-11-30 11:03:25
++++ scripts/compare_rescue.py	2026-12-15 09:01:38
+@@ -11,8 +11,7 @@
+ import pandas as pd
+ 
+ AZ = "/Users/stepandolzhenko/Documents/AzithroGemma/"
+-XLSX = {"gCAP": "gcap rescue gene.xlsx", "aCAP": "acap resuce gene.xlsx",
+-        "Peri": "pericyte_rescue gene.xlsx", "VEC": "Venous_rescue gene.xlsx"}
++XLSX = {"AEC": "retrain_v2/results/2026-12-15_aec_ready/inputs/AEC_rescue_gene_port.xlsx"}
+ LFC, MIN_PCT, RATIO = 0.25, 0.1, 0.9
+ 
+ fm_dir, out = sys.argv[1], sys.argv[2]

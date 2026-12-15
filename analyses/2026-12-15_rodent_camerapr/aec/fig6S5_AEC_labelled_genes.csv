@@ -1,0 +1,28 @@
+cell_type,process,gene,half
+AEC,Endothelial development,Mef2a,HO up
+AEC,Endothelial development,Heg1,HO up
+AEC,Endothelial development,Thbd,HO up
+AEC,Alveolar development,Timp3,HO up
+AEC,Alveolar development,Timp1,HO up
+AEC,Alveolar simplification/BPD,Hspa8,HO down
+AEC,Alveolar simplification/BPD,Hspa1b,HO down
+AEC,Alveolar simplification/BPD,Atf3,HO up
+AEC,Alveolar simplification/BPD,Prdx6,HO up
+AEC,Alveolar simplification/BPD,Sod2,HO up
+AEC,Autophagosome maturation/lysosome,Rab11a,HO up
+AEC,Autophagosome maturation/lysosome,Atp6v1fnb,HO up
+AEC,Autophagosome maturation/lysosome,Atp6v0e1,HO up
+AEC,Autophagosome maturation/lysosome,Vps25,HO up
+AEC,Ubiquitin-proteasome,Psmb2,HO up
+AEC,Ubiquitin-proteasome,Psma2,HO up
+AEC,Ubiquitin-proteasome,Psma6,HO up
+AEC,Ubiquitin-proteasome,Rnf7,HO up
+AEC,Ubiquitin-proteasome,Psmb1,HO up
+AEC,Hypoxia/oxidative stress,Higd1a,HO up
+AEC,Hypoxia/oxidative stress,Pgk1,HO up
+AEC,Apoptosis/survival,Phlda3,HO up
+AEC,ECM/adhesion,Abi3bp,HO up
+AEC,ECM/adhesion,Col18a1,HO up
+AEC,ECM/adhesion,Hyal2,HO up
+AEC,ECM/adhesion,Cavin3,HO up
+AEC,ECM/adhesion,Mfap5,HO up

@@ -1,0 +1,40 @@
+diff -ru /Users/stepandolzhenko/Documents/AzithroGemma/retrain_v2/c2s-puma-std/grid/tree/retrain_v2/analysis/common.py tree/retrain_v2/analysis/common.py
+--- /Users/stepandolzhenko/Documents/AzithroGemma/retrain_v2/c2s-puma-std/grid/tree/retrain_v2/analysis/common.py	2026-11-25 10:06:47
++++ tree/retrain_v2/analysis/common.py	2026-12-15 08:43:58
+@@ -38,13 +38,14 @@
+ MIN_N = 5
+ SEED = 0
+ 
+-CT_ORDER = ["gCap", "aCap", "Pericyte", "VEC"]
++CT_ORDER = ["AEC"]
+ CT_MAP = {
+     "general capillary endothelial cell":  "gCap",
+     "aerocyte capillary endothelial cell": "aCap",
+     "pericyte":                            "Pericyte",
+     "pulmonary venous endothelial cell":   "VEC",
+     "vascular endothelial cell":           "VEC",
++    "arterial endothelial cell":           "AEC",
+ }
+ COND_ORDER = ["HO", "AZI"]
+ 
+@@ -146,6 +147,7 @@
+     "aCap":     BASE / "acap resuce gene.xlsx",
+     "Pericyte": BASE / "pericyte_rescue gene.xlsx",
+     "VEC":      BASE / "Venous_rescue gene.xlsx",
++    "AEC":      BASE / "AEC rescue gene.xlsx",
+ }
+ 
+ 
+diff -ru /Users/stepandolzhenko/Documents/AzithroGemma/retrain_v2/c2s-puma-std/grid/tree/retrain_v2/analysis/real_counts_suite_ortho/rat_panel_variants/updown_core.py tree/retrain_v2/analysis/real_counts_suite_ortho/rat_panel_variants/updown_core.py
+--- /Users/stepandolzhenko/Documents/AzithroGemma/retrain_v2/c2s-puma-std/grid/tree/retrain_v2/analysis/real_counts_suite_ortho/rat_panel_variants/updown_core.py	2026-11-23 16:19:58
++++ tree/retrain_v2/analysis/real_counts_suite_ortho/rat_panel_variants/updown_core.py	2026-12-15 08:43:58
+@@ -65,7 +65,8 @@
+                 "gCAP": "gCap",
+                 "aCAP": "aCap",
+                 "Peri": "Pericyte",
+-                "VEC": "VEC"}
++                "VEC": "VEC",
++                "AEC": "AEC"}
+ 
+ SUBSETS = ("bg", "down", "up")
+ X_POS = {("real", "bg"): 0.0, ("real", "down"): 1.0, ("real", "up"): 2.0,
