@@ -142,12 +142,6 @@ for name, d, f in [(s, sdir(s), f"run_{s}.json") for s in STUDIES] + [("aec, б�
     code_rows.append({"исследование": name, "результат записан": mtime(d / f), "sha256 скрипта в run_*.json": rj["script_sha256"][:12],
                       "совпадает с rodent_camerapr.py в git": rj["script_sha256"] == ch})
 code_df = pd.DataFrame(code_rows)
-en = pd.read_csv(RUN / "aec_energy/figures/Figure_5-S1_energy.csv")
-en = en[en.cell_type == "AEC"][["state", "n_cells", "n_generated", "energy", "mean_measured_measured",
-                               "mean_generated_measured", "mean_generated_generated"]]
-en_ref = pd.read_csv(RV2 / "results/2026-12-09_rep300_model_compare/manuscript_figures/2026-11-19_1543_rodent_drugs_full/figures/Figure_5-S1_energy.csv")
-en_ref = en_ref[(en_ref.species == "Rattus") & (en_ref.cell_type != "pooled")][["state", "cell_type", "n_cells", "n_generated", "energy"]]
-check_out = (RUN / "aec_energy/check_builder.out").read_text().strip()
 OLD = RV2 / "results/2026-12-15_rodent_camerapr_oop/out/all_libs_rep300"  # earlier run of the same studies from copies of the script
 cmp_rows = []
 for s in STUDIES:
@@ -222,16 +216,6 @@ text = f"""---
 По библиотекам:
 
 {md_table(ov_lib)}
-
-## AEC: энергетическая дистанция рис. 5-S1 (`build_figures_energy_aec.py`, 300 сгенерированных клеток на условие)
-
-{md_table(en)}
-
-Для сравнения, те же расчёты для крыс той же модели `rodent_drugs_full`, прежний прогон 2026-12-09 (`results/2026-12-09_rep300_model_compare/manuscript_figures/2026-11-19_1543_rodent_drugs_full/figures/Figure_5-S1_energy.csv`):
-
-{md_table(en_ref)}
-
-Проверка сборки предложений реальных клеток на группе с известным ответом (крыса, gCap, RA, 150 тестовых клеток, `aec_energy/check_builder.py`): `{check_out}`; рукописная цепочка давала для этой группы энергию 0.170, 52.708, 52.646, 52.415 (для 300 генераций другого прогона).
 
 ## AEC: процессы авторов рис. 6-S5 как библиотека `Authors_6S5` (27 генов, перепечатано с фото)
 
